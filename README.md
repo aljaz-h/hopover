@@ -3,7 +3,7 @@
 Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
 (in later milestones) generates a resumable migration script.
 
-**Status: milestones 1 to 4.** `hopover scan` is read-only: it prints a summary
+**Status: milestones 1 to 4 built; milestone 5 (rehearsal kit) ready, not yet run on real servers.** `hopover scan` is read-only: it prints a summary
 and writes a JSON report. `hopover select` serves a localhost-only page where
 you choose what to move and see warnings. `hopover generate` writes a resumable
 migration script that you run on the NEW server. The three commands above
@@ -120,6 +120,16 @@ certificate, are shown as MANUAL and never applied.
 The NPM login is read from a mode-600 file (email on line 1, password on
 line 2) or `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never from the command
 line. The API URL must be loopback; the token stays in memory.
+
+## Rehearsal between two fresh servers (milestone 5)
+
+`rehearsal/` holds a kit for proving the whole flow on two disposable VPSs before
+touching a real one: `seed-old.sh` builds a realistic old server (Compose apps
+with PostgreSQL and a live-writing SQLite worker, a locally built image, Nginx
+Proxy Manager, a `docker run` container, a cron backup, fake canary secrets),
+`check-old.sh` and `check-new.sh` verify the result, and `RUNBOOK.md` is the
+step-by-step with expected output, a rollback test and a results table.
+`seed-old.sh` refuses to run without `--i-am-on-a-throwaway-server`.
 
 ## What it reports
 
