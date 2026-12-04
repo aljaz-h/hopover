@@ -1,0 +1,176 @@
+# ---- Hopover runtime (identical in every generated script) ------------------
+# Tracing is never enabled and no secret is handled: this script only moves files and runs
+# docker. Secrets inside .env files and databases are copied, never printed.
+STATE="${HOPOVER_STATE:-/var/lib/hopover}"
+LOG="${HOPOVER_LOG:-/var/log/hopover-migrate.log}"
+ASSUME_YES=0
+CURRENT_STEP=""
+
+umask 077
+log()  { local m; m="$(date -u +%H:%M:%S) $*"; printf '%s\n' "$m"; printf '%s\n' "$m" >>"$LOG" 2>/dev/null || true; }
+warn() { log "WARNING: $*"; }
+die()  { log "ERROR: $*"; exit 1; }
+
+on_error() {
+  local code=$?
+  trap - ERR
+  if [ -n "$CURRENT_STEP" ]; then
+    log "FAILED at step '$CURRENT_STEP' (exit $code). Nothing on the old server was deleted."
+    log "Fix the cause and run the same command again: finished steps are skipped and this one is retried."
+  fi
+  exit "$code"
+}
+trap on_error ERR
+
+init_state() {
+  mkdir -p "$STATE/done" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
+  chmod 700 "$STATE" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
+  : >>"$LOG"; chmod 600 "$LOG" 2>/dev/null || true
+}
+
+# run_step ID DESCRIPTION FUNCTION: runs once, then is skipped on re-runs.
+run_step() {
+  local id="$1" desc="$2" fn="$3"
+  if [ -e "$STATE/done/$id" ]; then log "skip   $id (already done)"; return 0; fi
+  log "start  $id: $desc"
+  CURRENT_STEP="$id"
+  "$fn"
+  CURRENT_STEP=""
+  date -u +%FT%TZ >"$STATE/done/$id"
+  log "done   $id"
+}
+
+confirm() {
+  [ "$ASSUME_YES" = 1 ] && return 0
+  local ans; printf '%s\nType "yes" to continue: ' "$1" >&2
+  read -r ans || die "no answer; aborting"
+  [ "$ans" = "yes" ] || die "aborted by user; nothing was changed by this phase"
+}
+
+# ---- SSH to the old server (temporary access, host key pinned) ---------------
+setup_ssh() {
+  local w="$STATE/ssh"
+  {
+    echo '#!/bin/sh'
+    printf 'exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%q -o ConnectTimeout=15 -o ServerAliveInterval=15 -p %q' "$STATE/known_hosts" "$OLD_PORT"
+    if [ -n "$OLD_KEY" ]; then printf ' -o IdentitiesOnly=yes -i %q' "$OLD_KEY"; fi
+    printf ' "$@"\n'
+  } >"$w"
+  chmod 700 "$w"
+}
+
+pin_host_key() {
+  local line fp ok=0 scan
+  scan="$(ssh-keyscan -p "$OLD_PORT" -T 10 -t ed25519,ecdsa,rsa "$OLD_HOST" 2>/dev/null)" || true
+  [ -n "$scan" ] || die "cannot read the SSH host key of $OLD_HOST:$OLD_PORT"
+  : >"$STATE/known_hosts.new"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    fp="$(printf '%s\n' "$line" | ssh-keygen -lf - -E sha256 2>/dev/null | awk '{print $2}')"
+    if [ "$fp" = "$OLD_FINGERPRINT" ]; then printf '%s\n' "$line" >>"$STATE/known_hosts.new"; ok=1; fi
+  done <<<"$scan"
+  [ "$ok" = 1 ] || { rm -f "$STATE/known_hosts.new"; die "the old server's host key does not match the fingerprint given to 'hopover generate' (possible interception). Not connecting."; }
+  mv "$STATE/known_hosts.new" "$STATE/known_hosts"
+}
+
+# old CMD: run a shell command on the old server (as the SSH user).
+old() { "$STATE/ssh" "$OLD_USER@$OLD_HOST" -- "$1"; }
+# old_root CMD: as root (through sudo when the SSH user is not root).
+old_root() {
+  if [ "$OLD_SUDO" = 1 ]; then old "sudo -n sh -c '${1//\'/\'\\\'\'}'"; else old "$1"; fi
+}
+
+# copy_from_old PATH [EXCLUDE_ABS_PATH...]: pull a file or directory from the
+# old server to the same absolute path here. Read-only on the old server.
+# With FINAL=1 (after the old apps are stopped) files that vanished on the old
+# side are removed HERE, never there.
+copy_from_old() {
+  local p="$1" x rel args=() isdir=0
+  shift
+  [ "$OLD_SUDO" = 1 ] && args+=(--rsync-path="sudo -n rsync")
+  for x in "$@"; do
+    case "$x" in "$p"/*) args+=(--exclude="/${x#"$p"/}");; esac
+  done
+  if old_root "test -d '${p//\'/\'\\\'\'}'"; then isdir=1; fi
+  log "  rsync $p"
+  if [ "$isdir" = 1 ]; then
+    mkdir -p -- "$p"
+    [ "${FINAL:-0}" = 1 ] && args+=(--delete)
+    rsync -aHAX --numeric-ids --partial --info=stats1 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+  else
+    mkdir -p -- "$(dirname -- "$p")"
+    rsync -aHAX --numeric-ids --partial --info=stats1 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p" "$p" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+  fi
+}
+
+# copy_maybe PATH: like copy_from_old for files that may legitimately be gone
+# (SQLite -wal/-shm/-journal after the app stopped). If it is gone on the old
+# server, a stale copy here is removed: it must never be applied to a newer DB.
+copy_maybe() {
+  if old_root "test -e '${1//\'/\'\\\'\'}'"; then copy_from_old "$1"; else rm -f -- "$1"; fi
+}
+
+# rsync exit 24 means files vanished while copying: normal while apps run.
+rsync_rc() {
+  if [ "$1" = 24 ]; then warn "some files vanished while copying $2 (normal while the apps run)"; return 0; fi
+  tail -n 5 "$STATE/logs/rsync.log" >&2
+  return "$1"
+}
+
+copy_to_pending() {        # save a job definition under $STATE/jobs-pending (not installed)
+  local args=()
+  [ "$OLD_SUDO" = 1 ] && args+=(--rsync-path="sudo -n rsync")
+  mkdir -p -- "$STATE/jobs-pending$(dirname -- "$1")"
+  rsync -aHAX --numeric-ids "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$1" "$STATE/jobs-pending$1" >>"$STATE/logs/rsync.log" 2>&1 || warn "could not save $1"
+}
+
+ensure_image() {            # ensure_image DIGEST_REF TAG
+  if ! docker image inspect "$1" >/dev/null 2>&1; then docker pull "$1" >>"$STATE/logs/docker.log" 2>&1; fi
+  [ -z "${2:-}" ] || docker tag "$1" "$2"
+}
+
+ensure_local_image() {      # ensure_local_image IMAGE_ID TAG: exact image copied with docker save|load
+  if ! docker image inspect "$1" >/dev/null 2>&1; then
+    old_root "docker save $1" | docker load >>"$STATE/logs/docker.log"
+  fi
+  docker tag "$1" "$2"
+}
+
+ensure_network() {          # ensure_network NAME DRIVER IPV6 SUBNET...
+  local n="$1" d="$2" v6="$3"; shift 3
+  docker network inspect "$n" >/dev/null 2>&1 && return 0
+  local args=(--driver "$d") s
+  [ "$v6" = 1 ] && args+=(--ipv6)
+  for s in "$@"; do args+=(--subnet "$s"); done
+  docker network create "${args[@]}" "$n" >/dev/null
+}
+
+wait_ready() {              # wait_ready CONTAINER: healthy, or running for 5s if no healthcheck
+  local c="$1" i st
+  for i in $(seq 1 60); do
+    st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$c" 2>/dev/null || true)"
+    case "$st" in healthy) return 0;; running) [ "$i" -ge 3 ] && return 0;; esac
+    sleep 2
+  done
+  warn "$c is not healthy yet (state: ${st:-unknown})"; return 1
+}
+
+pg_wait() {                 # pg_wait CONTAINER
+  local i
+  for i in $(seq 1 60); do
+    docker exec "$1" sh -c 'pg_isready -q -U "${POSTGRES_USER:-postgres}"' >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  die "PostgreSQL in $1 did not become ready"
+}
+
+status_cmd() {
+  local f
+  echo "Finished steps in $STATE/done:"
+  for f in "$STATE"/done/*; do [ -e "$f" ] && printf '  %s  %s\n' "$(cat "$f")" "$(basename "$f")"; done
+  return 0
+}
+
+reset_step() { [ -n "${1:-}" ] || die "usage: reset-step STEP-ID"; rm -f "$STATE/done/$1"; log "step $1 will run again"; }
+
+require_root() { [ "$(id -u)" = 0 ] || die "run as root on the NEW server (sudo)"; }

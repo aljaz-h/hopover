@@ -3,10 +3,11 @@
 Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
 (in later milestones) generates a resumable migration script.
 
-**Status: milestones 1 and 2.** `hopover scan` is read-only: it prints a summary
+**Status: milestones 1 to 3.** `hopover scan` is read-only: it prints a summary
 and writes a JSON report. `hopover select` serves a localhost-only page where
-you choose what to move and see warnings. Nothing is migrated, stopped,
-changed or deleted.
+you choose what to move and see warnings. `hopover generate` writes a resumable
+migration script that you run on the NEW server. The three commands above
+never change any server; only the generated script does, and only as described below.
 
 ## Build and test
 
@@ -56,6 +57,37 @@ Safety: it listens on loopback only (any other `--addr` is refused), checks the
 Host and Origin headers, requires a random per-run token on every POST, sends
 a strict CSP, renders report data as text only, and writes only the selection
 file (mode 0600, symlinks refused). It never touches the server it describes.
+
+## Generating and running the migration script (milestone 3)
+
+```bash
+./hopover generate --report report.json --selection hopover-selection.json \
+  --old-host OLD_IP --old-user root --ssh-key /root/hopover_key \
+  --old-host-fingerprint SHA256:... --out migrate.sh
+```
+
+Nothing is contacted when generating. The fingerprint is required: get it on
+the old server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Create a
+temporary key on the new server, add its public half to the old server's
+`authorized_keys`, copy `migrate.sh` over and run as root:
+
+| Command | What it does | Old server |
+|---|---|---|
+| `prepare` | OS/arch/disk/ports/SSH checks, installs rsync + Docker, creates external networks, pulls exact images (by digest; locally built images are copied exactly with `docker save`/`load`) | untouched |
+| `copy` | first rsync of project folders, bind mounts, named volumes; job definitions saved but not installed | read-only |
+| `cutover` | asks to confirm; disables the selected jobs, stops the selected containers (dependents first), `pg_dumpall`, final rsync, restores PostgreSQL, starts services in dependency order, verifies | stops containers and disables jobs only |
+| `rollback-old` | restarts what cutover stopped and restores the jobs | undoes the above |
+| `enable-jobs` | installs the saved cron jobs and timers here, after you tested | untouched |
+| `start`, `verify`, `status`, `reset-step ID` | re-run parts, list finished steps | |
+
+Every step is recorded under `/var/lib/hopover/done`. If a step fails the
+script says which one; run the same command again and finished steps are
+skipped. The script never deletes anything on the old server (`--delete` only
+removes files on the new server during the final sync), pins the old server's
+SSH host key, holds no secret values, and never enables scheduled jobs on the
+new server by itself. Anything it will not do (Portainer stacks, `docker run`
+containers, host PostgreSQL, a stopped database's raw files) is listed as
+MANUAL when you generate and again at the end of a run.
 
 ## What it reports
 

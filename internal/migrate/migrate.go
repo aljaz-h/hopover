@@ -1,0 +1,541 @@
+// Package migrate turns a report and a selection into a resumable bash script
+// that runs on the NEW server and pulls from the old one over temporary SSH.
+//
+// The script contains no secret values: only hosts, paths and names taken from
+// the report, each validated and single-quoted. It never deletes anything on
+// the old server; it only stops containers and disables the selected jobs at
+// cutover, and can undo both.
+package migrate
+
+import (
+	_ "embed"
+	"fmt"
+	"net"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/aljaz-h/hopover/internal/report"
+	"github.com/aljaz-h/hopover/internal/selection"
+)
+
+//go:embed runtime.sh
+var runtime string
+
+// Options describe the migration.
+type Options struct {
+	Report      *report.Report
+	Selected    []string
+	OldHost     string
+	OldUser     string
+	OldPort     int
+	KeyPath     string // private key on the new server (optional; default ssh identities)
+	Fingerprint string // SHA256:... host key fingerprint of the old server
+	OldSudo     bool   // use sudo -n on the old server (SSH user is not root)
+	Version     string
+}
+
+// Result is the generated script and what a human still has to do.
+type Result struct {
+	Script []byte
+	Manual []string // things the script will not do
+	Notes  []string
+}
+
+var (
+	reHost  = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	reUser  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	reFP    = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+	reName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	reImage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$`)
+	reID    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	reSub   = regexp.MustCompile(`^[0-9a-fA-F:.]+/[0-9]{1,3}$`)
+)
+
+// q single-quotes s for bash.
+func q(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func okPath(p string) bool {
+	if p == "" || p[0] != '/' || path.Clean(p) != p || p == "/" {
+		return false
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// Paths that are never copied: system directories, kernel views, docker's own state.
+var denyExact = map[string]bool{"/etc": true, "/usr": true, "/var": true, "/home": true, "/root": true, "/opt": true, "/srv": true, "/lib": true, "/bin": true, "/sbin": true, "/boot": true}
+var denyPrefix = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/var/run", "/var/lib/docker", "/usr/bin", "/usr/sbin", "/usr/lib", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssh", "/etc/shadow", "/etc/passwd"}
+
+func copyable(p string) bool {
+	if !okPath(p) || denyExact[p] {
+		return false
+	}
+	for _, d := range denyPrefix {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func under(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+type proj struct {
+	n       int
+	p       *report.ComposeProject
+	files   []string
+	running map[string]bool // service -> had a running container
+}
+
+func (pr proj) fn() string { return "dc_p" + strconv.Itoa(pr.n) }
+
+type gen struct {
+	o      Options
+	r      *report.Report
+	sel    map[string]bool
+	projs  []proj
+	manual []string
+	notes  []string
+
+	pgData map[string]bool // paths restored from a dump, never copied raw
+}
+
+func (g *gen) man(f string, a ...any)  { g.manual = append(g.manual, fmt.Sprintf(f, a...)) }
+func (g *gen) note(f string, a ...any) { g.notes = append(g.notes, fmt.Sprintf(f, a...)) }
+
+// Generate validates everything it embeds, then renders the script.
+func Generate(o Options) (*Result, error) {
+	if o.Report == nil {
+		return nil, fmt.Errorf("no report")
+	}
+	if !validHost(o.OldHost) {
+		return nil, fmt.Errorf("invalid --old-host %q", o.OldHost)
+	}
+	if !reUser.MatchString(o.OldUser) {
+		return nil, fmt.Errorf("invalid --old-user %q", o.OldUser)
+	}
+	if o.OldPort == 0 {
+		o.OldPort = 22
+	}
+	if o.OldPort < 1 || o.OldPort > 65535 {
+		return nil, fmt.Errorf("invalid --old-port %d", o.OldPort)
+	}
+	if !reFP.MatchString(o.Fingerprint) {
+		return nil, fmt.Errorf("--old-host-fingerprint must look like SHA256:<43 base64 characters> (get it with: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the old server)")
+	}
+	if o.KeyPath != "" && !okPath(o.KeyPath) {
+		return nil, fmt.Errorf("--ssh-key must be a clean absolute path")
+	}
+	idx := selection.Build(o.Report)
+	res := idx.Evaluate(o.Selected)
+	for _, w := range res.Warnings {
+		if w.Severity == "error" {
+			return nil, fmt.Errorf("the selection has an error: %s", w.Message)
+		}
+	}
+	if res.Selected == 0 {
+		return nil, fmt.Errorf("nothing is selected")
+	}
+	g := &gen{o: o, r: o.Report, sel: map[string]bool{}, pgData: map[string]bool{}}
+	for _, id := range o.Selected {
+		g.sel[id] = true
+	}
+	return g.render(res)
+}
+
+func validHost(h string) bool {
+	if ip := net.ParseIP(h); ip != nil {
+		return true
+	}
+	return reHost.MatchString(h)
+}
+
+func (g *gen) render(res selection.Result) (*Result, error) {
+	var w strings.Builder
+	p := func(f string, a ...any) { fmt.Fprintf(&w, f+"\n", a...) }
+
+	g.pickProjects()
+	pgs := g.pickPostgres()
+	paths := g.copyPaths()
+	vols := g.pickVolumes()
+	nets := g.pickNetworks()
+	imgs := g.pickImages()
+	jobs := g.pickJobs()
+	need := g.needBytes()
+	ports := g.hostPorts()
+
+	p("#!/usr/bin/env bash")
+	p("# Generated by Hopover %s from a scan taken %s of %s.", orDev(g.o.Version), g.r.GeneratedAt, safeComment(g.r.Host.Hostname))
+	p("# Run as root on the NEW server. It pulls from the old server over temporary SSH.")
+	p("# It never deletes data on the old server. At cutover it stops the selected containers and")
+	p("# disables the selected jobs there (undo with: rollback-old). It holds no secret values.")
+	p("# Scheduled jobs are NOT enabled here until you run enable-jobs after testing.")
+	p("set -Eeuo pipefail")
+	p("OLD_HOST=%s", q(g.o.OldHost))
+	p("OLD_USER=%s", q(g.o.OldUser))
+	p("OLD_PORT=%s", q(strconv.Itoa(g.o.OldPort)))
+	p("OLD_KEY=%s", q(g.o.KeyPath))
+	p("OLD_FINGERPRINT=%s", q(g.o.Fingerprint))
+	p("OLD_SUDO=%d", b2i(g.o.OldSudo))
+	p("NEED_BYTES=%d", need)
+	p("")
+	w.WriteString(runtime)
+	p("")
+
+	// ---- pre-flight ----
+	p("step_preflight() {")
+	p("  command -v ssh >/dev/null && command -v ssh-keyscan >/dev/null || die 'ssh client is missing (apt-get install openssh-client)'")
+	p("  [ -z \"$OLD_KEY\" ] || [ -r \"$OLD_KEY\" ] || die \"SSH key $OLD_KEY is not readable\"")
+	p("  . /etc/os-release; case \"${ID:-}\" in ubuntu|debian) ;; *) die \"unsupported OS ${ID:-unknown}: Ubuntu or Debian only\";; esac")
+	p("  [ \"$(uname -m)\" = x86_64 ] || die 'x86-64 only'")
+	p("  setup_ssh; pin_host_key")
+	p("  old true || die \"cannot log in to $OLD_USER@$OLD_HOST (is the temporary SSH key installed there?)\"")
+	p("  old_root true || die 'the SSH user cannot become root on the old server (use root, or sudo set to NOPASSWD and --old-sudo)'")
+	p("  old_root 'command -v rsync >/dev/null' || die 'rsync is not installed on the old server'")
+	p("  old_root 'command -v docker >/dev/null' || die 'docker is not available on the old server'")
+	p("  local avail; avail=$(df -P -B1 / | awk 'NR==2{print $4}')")
+	p("  [ -d /var/lib/docker ] && avail=$(df -P -B1 /var/lib/docker | awk 'NR==2{print $4}')")
+	p("  if [ \"$avail\" -lt $(( NEED_BYTES + NEED_BYTES / 5 )) ]; then die \"not enough free disk: need about $(( (NEED_BYTES + NEED_BYTES / 5) / 1048576 )) MiB, have $(( avail / 1048576 )) MiB\"; fi")
+	for _, c := range paths {
+		p("  [ ! -e %s ] || warn %s", q(c), q(c+" already exists on this server: the copy will merge into it"))
+	}
+	for _, port := range ports {
+		p("  if ss -H -ltn 'sport = :%d' 2>/dev/null | grep -q .; then warn 'port %d is already in use on this server'; fi", port, port)
+	}
+	if g.r.Host.Docker.Version != "" {
+		p("  log 'old server runs Docker %s; keep the new one at the same major version or newer'", safeComment(g.r.Host.Docker.Version))
+	}
+	p("  log 'pre-flight passed'")
+	p("}")
+	p("")
+
+	// ---- packages ----
+	p("step_packages() {")
+	p("  export DEBIAN_FRONTEND=noninteractive")
+	p("  apt-get update -qq >>\"$STATE/logs/apt.log\" 2>&1")
+	p("  apt-get install -y -qq rsync openssh-client ca-certificates >>\"$STATE/logs/apt.log\" 2>&1")
+	p("  if ! command -v docker >/dev/null 2>&1; then")
+	p("    apt-get install -y -qq docker.io docker-compose-v2 >>\"$STATE/logs/apt.log\" 2>&1 || die 'could not install Docker from the distribution; install Docker Engine and the compose plugin by hand, then run this again'")
+	p("  fi")
+	p("  docker compose version >/dev/null 2>&1 || die 'the docker compose plugin is missing'")
+	p("  systemctl enable --now docker >/dev/null 2>&1 || true")
+	p("}")
+	p("")
+
+	p("step_networks() {")
+	for _, n := range nets {
+		args := []string{q(n.Name), q(n.Driver), strconv.Itoa(b2i(n.IPv6))}
+		for _, s := range n.Subnets {
+			args = append(args, q(s))
+		}
+		p("  ensure_network %s", strings.Join(args, " "))
+	}
+	p("  :")
+	p("}")
+	p("")
+
+	p("step_images() {")
+	for _, im := range imgs {
+		p("  %s", im)
+	}
+	p("  :")
+	p("}")
+	p("")
+
+	// compose helpers
+	for _, pr := range g.projs {
+		var fl []string
+		for _, f := range pr.files {
+			fl = append(fl, "-f "+q(f))
+		}
+		p("%s() { docker compose -p %s --project-directory %s %s \"$@\"; }", pr.fn(), q(pr.p.Name), q(pr.p.WorkingDir), strings.Join(fl, " "))
+	}
+	p("")
+
+	p("step_copy_first() {")
+	for _, c := range paths {
+		p("  copy_from_old %s%s", q(c), g.exclFor(c))
+	}
+	p("  :")
+	p("}")
+	p("")
+
+	p("step_volumes() {")
+	for _, v := range vols {
+		p("  docker volume inspect %s >/dev/null 2>&1 || docker volume create %s >/dev/null", q(v.Name), q(v.Name))
+		p("  copy_from_old %s", q(v.Mountpoint))
+	}
+	p("  :")
+	p("}")
+	p("")
+
+	// jobs
+	p("step_jobs_pending() {")
+	for _, j := range jobs.keep {
+		p("  copy_to_pending %s", q(j))
+	}
+	p("  :")
+	p("}")
+	p("")
+
+	// ---- cutover ----
+	p("step_cut_disable_jobs() {")
+	for i, j := range jobs.disable {
+		p("  %s", j.disableCmd(i))
+	}
+	p("  :")
+	p("}")
+	p("step_cut_stop_apps() {")
+	p("  : >>\"$STATE/stopped-containers\"")
+	for _, c := range g.stopList(false) {
+		p("  old_root %s || die %s", q("docker stop -t 30 "+q(c)), q("could not stop "+c+" on the old server"))
+		p("  echo %s >>\"$STATE/stopped-containers\"", q(c))
+	}
+	p("  :")
+	p("}")
+	for i, pg := range pgs {
+		p("step_cut_dump_pg%d() {", i+1)
+		p("  local f=\"$STATE/dumps/pg%d.sql\"", i+1)
+		p("  old_root %s >\"$f.part\"", q("docker exec "+q(pg.Container)+` sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"'`))
+		p("  tail -n 3 \"$f.part\" | grep -q 'PostgreSQL database cluster dump complete' || die 'the PostgreSQL dump is incomplete; not continuing'")
+		p("  mv \"$f.part\" \"$f\"; sha256sum \"$f\" >\"$f.sha256\"")
+		p("}")
+	}
+	p("step_cut_stop_db() {")
+	for _, c := range g.stopList(true) {
+		p("  old_root %s || die %s", q("docker stop -t 60 "+q(c)), q("could not stop "+c+" on the old server"))
+		p("  echo %s >>\"$STATE/stopped-containers\"", q(c))
+	}
+	p("  :")
+	p("}")
+	p("step_cut_final_sync() {")
+	p("  export FINAL=1")
+	for _, c := range paths {
+		p("  copy_from_old %s%s", q(c), g.exclFor(c))
+	}
+	for _, v := range vols {
+		p("  copy_from_old %s", q(v.Mountpoint))
+	}
+	for _, s := range g.sqliteFiles() {
+		p("  copy_maybe %s", q(s))
+	}
+	p("  FINAL=0")
+	p("}")
+	p("")
+
+	// ---- start ----
+	for i, pg := range pgs {
+		pr := g.projByName(pg.Project)
+		p("step_start_restore_pg%d() {", i+1)
+		p("  %s up -d --no-deps %s >>\"$STATE/logs/docker.log\" 2>&1", pr.fn(), q(pg.Service))
+		p("  local c; c=$(%s ps -q %s | head -n1); [ -n \"$c\" ] || die 'database container did not start'", pr.fn(), q(pg.Service))
+		p("  pg_wait \"$c\"")
+		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' <\"$STATE/dumps/pg%d.sql\" >\"$STATE/logs/pg-restore%d.out\" 2>\"$STATE/logs/pg-restore%d.err\" || true", i+1, i+1, i+1)
+		p("  if grep -E '^psql:.*ERROR' \"$STATE/logs/pg-restore%d.err\" | grep -vqE 'already exists|cannot be dropped|current user cannot be dropped'; then die \"restore reported errors: see $STATE/logs/pg-restore%d.err (it may contain data fragments; do not share it)\"; fi", i+1, i+1)
+		p("}")
+	}
+	for _, pr := range g.projs {
+		p("step_start_p%d() {", pr.n)
+		p("  local c")
+		for _, s := range pr.p.StartOrder {
+			if !pr.running[s] {
+				continue
+			}
+			p("  %s up -d --no-deps %s >>\"$STATE/logs/docker.log\" 2>&1", pr.fn(), q(s))
+			p("  c=$(%s ps -q %s | head -n1); [ -z \"$c\" ] || wait_ready \"$c\" || true", pr.fn(), q(s))
+		}
+		p("  :")
+		p("}")
+	}
+	p("")
+
+	// ---- verify ----
+	p("step_verify() {")
+	p("  local bad=0 c st want got")
+	for _, pr := range g.projs {
+		for _, s := range pr.p.StartOrder {
+			if !pr.running[s] {
+				continue
+			}
+			p("  c=$(%s ps -q %s | head -n1); st=$([ -n \"$c\" ] && docker inspect -f '{{.State.Status}}' \"$c\" || echo missing)", pr.fn(), q(s))
+			p("  [ \"$st\" = running ] && log %s || { warn %s; bad=1; }", q("ok     "+pr.p.Name+"/"+s+" is running"), q(pr.p.Name+"/"+s+" is NOT running"))
+		}
+	}
+	for i, pg := range pgs {
+		pr := g.projByName(pg.Project)
+		p("  c=$(%s ps -q %s | head -n1)", pr.fn(), q(pg.Service))
+		p("  if docker exec \"$c\" sh -c 'psql -tAq -U \"${POSTGRES_USER:-postgres}\" -d postgres -c \"select 1\"' >/dev/null 2>&1; then")
+		p("    want=$(grep -c '^CREATE DATABASE ' \"$STATE/dumps/pg%d.sql\" || true)", i+1)
+		p("    got=$(docker exec \"$c\" sh -c 'psql -tAq -U \"${POSTGRES_USER:-postgres}\" -d postgres -c \"select count(*) from pg_database where not datistemplate and datname <> '\\''postgres'\\''\"' | tr -d '[:space:]')")
+		p("    if [ \"$want\" = \"$got\" ]; then log \"ok     PostgreSQL %d has $got database(s), as in the dump\"; else warn \"PostgreSQL %d: dump has $want database(s), new server has $got\"; bad=1; fi", i+1, i+1)
+		p("  else warn 'PostgreSQL %d does not answer'; bad=1; fi", i+1)
+	}
+	for _, s := range g.sqliteFiles() {
+		if !strings.HasSuffix(s, "-wal") && !strings.HasSuffix(s, "-shm") && !strings.HasSuffix(s, "-journal") {
+			p("  if command -v sqlite3 >/dev/null 2>&1 && [ -f %s ]; then [ \"$(sqlite3 -readonly %s 'PRAGMA integrity_check;' 2>/dev/null)\" = ok ] && log %s || { warn %s; bad=1; }; fi", q(s), q(s), q("ok     SQLite integrity "+s), q("SQLite integrity check failed: "+s))
+		}
+	}
+	p("  if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE '(^|:)81$' && ! ss -H -ltn | awk '{print $4}' | grep -E '(^|:)81$' | grep -qE '^(127\\.0\\.0\\.1|\\[::1\\]):'; then warn 'port 81 (a web admin UI) listens on all interfaces; bind it to localhost (milestone 4 handles config changes with your approval)'; fi")
+	p("  [ \"$bad\" = 0 ] || die 'verification found problems (see warnings above)'")
+	p("  log 'verification passed'")
+	p("}")
+	p("")
+
+	// ---- phases ----
+	p("phase_prepare() {")
+	p("  run_step preflight 'checks on this server and the old one' step_preflight")
+	p("  run_step packages 'install rsync, ssh client, Docker' step_packages")
+	p("  run_step networks 'create external networks' step_networks")
+	p("  run_step images 'pull or copy the exact images' step_images")
+	p("}")
+	p("phase_copy() {")
+	p("  setup_ssh; pin_host_key")
+	p("  run_step copy-first 'first copy of project folders and bind mounts (apps keep running)' step_copy_first")
+	p("  run_step volumes 'first copy of named volumes' step_volumes")
+	p("  run_step jobs-pending 'save job definitions (not enabled)' step_jobs_pending")
+	p("}")
+	p("phase_cutover() {")
+	p("  setup_ssh; pin_host_key")
+	p("  confirm \"CUTOVER: this stops the selected containers and disables the selected jobs on $OLD_HOST. Nothing is deleted there; rollback-old undoes it.\"")
+	p("  run_step cut-disable-jobs 'disable selected jobs on the old server' step_cut_disable_jobs")
+	p("  run_step cut-stop-apps 'stop selected app containers on the old server' step_cut_stop_apps")
+	for i := range pgs {
+		p("  run_step cut-dump-pg%d 'dump PostgreSQL %d' step_cut_dump_pg%d", i+1, i+1, i+1)
+	}
+	p("  run_step cut-stop-db 'stop database containers on the old server' step_cut_stop_db")
+	p("  run_step cut-final-sync 'final copy while everything is stopped' step_cut_final_sync")
+	p("  phase_start")
+	p("}")
+	p("phase_start() {")
+	p("  confirm 'START: copies run here now. Until DNS moves they can talk to live external services (mail, webhooks, payment APIs). Continue?'")
+	for i := range pgs {
+		p("  run_step start-restore-pg%d 'restore PostgreSQL %d' step_start_restore_pg%d", i+1, i+1, i+1)
+	}
+	for _, pr := range g.projs {
+		p("  run_step start-p%d %s step_start_p%d", pr.n, q("start "+pr.p.Name+" in dependency order"), pr.n)
+	}
+	p("  phase_verify")
+	p("}")
+	p("phase_verify() { CURRENT_STEP=verify; step_verify; CURRENT_STEP=''; run_step verified 'verification' true; checklist; }")
+	p("")
+
+	p("enable_jobs() {")
+	p("  confirm 'Enable the saved jobs on THIS server? Do this only after testing the copies and moving DNS.'")
+	for _, j := range jobs.install {
+		p("  %s", j)
+	}
+	for _, m := range jobs.manualMerge {
+		p("  log %s", q(m))
+	}
+	p("  log 'jobs enabled. Test your backups now.'")
+	p("}")
+	p("")
+
+	p("rollback_old() {")
+	p("  setup_ssh; pin_host_key")
+	p("  confirm \"ROLLBACK: restart the containers and re-enable the jobs that were stopped on $OLD_HOST.\"")
+	p("  if [ -f \"$STATE/stopped-containers\" ]; then tac \"$STATE/stopped-containers\" | while IFS= read -r c; do old_root \"docker start '$c'\" || warn \"could not start $c\"; done; fi")
+	for i, j := range jobs.disable {
+		p("  %s", j.restoreCmd(i))
+	}
+	p("  rm -f \"$STATE/done/cut-\"*")
+	p("  log 'old server restored. Remember to point nothing at the new server yet.'")
+	p("}")
+	p("")
+
+	p("checklist() {")
+	p("  log '--- what is left for you ---'")
+	p("  log '1. Test the copies (they started with DNS still pointing at the old server).'")
+	p("  log '2. Switch DNS (A and AAAA records) to this server'\"'\"'s new IPs.'")
+	p("  log '3. ./%s enable-jobs   (after testing), then run your backups once and check the result.'", "SCRIPT")
+	p("  if [ -s \"$STATE/manual-disable\" ]; then while IFS= read -r l; do log \"MANUAL: disable on the old server by hand: $l\"; done <\"$STATE/manual-disable\"; fi")
+	p("  log '4. Remove the temporary SSH access: delete the key from ~/.ssh/authorized_keys of %s on the old server, then delete the key here.'", safeComment(g.o.OldUser))
+	for _, m := range g.manual {
+		p("  log %s", q("MANUAL: "+m))
+	}
+	p("}")
+	p("")
+
+	p(`usage() {
+  cat <<'USAGE'
+Usage: SCRIPT COMMAND [--yes]
+  prepare       checks, packages, networks, images        (old server keeps running)
+  copy          first copy of folders and volumes         (old server keeps running)
+  cutover       stop old apps, dump DBs, final copy, start here, verify
+  start         start (and restore databases) here again
+  verify        run the verification again
+  enable-jobs   install the saved cron jobs / timers here (after testing)
+  rollback-old  restart what cutover stopped on the old server
+  status        list finished steps
+  reset-step ID run a finished step again
+Re-running any command resumes where it stopped.
+USAGE
+}
+main() {
+  local cmd="${1:-}"; shift || true
+  [ "${1:-}" = "--yes" ] && ASSUME_YES=1 && shift
+  case "$cmd" in
+    status) init_state; status_cmd; return;;
+    ""|-h|--help|help) usage; return;;
+  esac
+  require_root; init_state
+  case "$cmd" in
+    prepare) phase_prepare;;
+    copy) phase_copy;;
+    cutover) phase_cutover;;
+    start) setup_ssh; phase_start;;
+    verify) phase_verify;;
+    enable-jobs) enable_jobs;;
+    rollback-old) rollback_old;;
+    reset-step) reset_step "${1:-}";;
+    *) usage; exit 1;;
+  esac
+}
+main "$@"`)
+
+	out := w.String()
+	out = strings.ReplaceAll(out, "SCRIPT", "migrate.sh")
+	g.finishManual()
+	return &Result{Script: []byte(out), Manual: g.manual, Notes: g.notes}, nil
+}
+
+func orDev(v string) string {
+	if v == "" {
+		return "dev"
+	}
+	return v
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// safeComment strips anything that could end a comment line or hide text.
+func safeComment(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r < 0x7f && r != '\'' && r != '"' && r != '`' && r != '$' && r != '\\' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func sortedKeys(m map[string]bool) []string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
