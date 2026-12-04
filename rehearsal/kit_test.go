@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var scripts = []string{"seed-old.sh", "snapshot-old.sh", "check-old.sh", "check-new.sh", "interrupt-test.sh", "evidence.sh"}
+var scripts = []string{"seed-old.sh", "snapshot-old.sh", "check-old.sh", "check-new.sh", "interrupt-test.sh", "evidence.sh", "local-vms.sh"}
 
 // The kit itself must be safe to carry around: it parses, and the seed script
 // refuses to do anything unless it is told the server is disposable.

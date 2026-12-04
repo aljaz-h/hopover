@@ -40,6 +40,40 @@ real Docker, rsync over a real network, real PostgreSQL and NPM, real timing.
 - Nothing real on either server. Use a fresh project at the provider so a mistake cannot
   reach anything else.
 
+## No money for VPSs? Use two free VMs on your own computer
+
+Install [Multipass](https://multipass.run) (free; Windows, macOS on Intel, Linux). You need an
+**x86-64** computer with about 8 GB RAM and 30 GB free disk. (Apple Silicon and other ARM computers
+cannot do this: Hopover is x86-64 only. Use two hourly VPSs, which cost a few cents if you destroy
+them straight after.) Then, on your computer, in the repository:
+
+```bash
+GOOS=linux GOARCH=amd64 go build -o hopover ./cmd/hopover
+./rehearsal/local-vms.sh up        # two Ubuntu 24.04 VMs: hop-old and hop-new
+./rehearsal/local-vms.sh push      # copies hopover and rehearsal/ into both
+./rehearsal/local-vms.sh ips       # hop-old's address is OLD_IP, hop-new's is NEW_IP
+./rehearsal/local-vms.sh shell old # a shell on OLD; open a second terminal for `shell new`
+```
+
+Then follow the steps below, with these differences:
+
+- Use smaller data so it fits: seed with `sudo env REHEARSAL_BIG_MB=100 ./rehearsal/seed-old.sh --i-am-on-a-throwaway-server`
+  and run the snapshot as `sudo env REHEARSAL_LATE_MB=60 ./rehearsal/snapshot-old.sh > snapshot.env`.
+  If the interrupt helper says a step finished too fast, use `SECONDS=0`.
+- A VM has no public IP, so the page shows `REPLACE_WITH_OLD_SERVER_IP` in the generate command:
+  type hop-old's address from `ips`. The scan's "public address" warnings do not apply.
+- The VMs do not allow root SSH login. In step 3 add NEW's `/root/hopover_key.pub` to
+  `/home/ubuntu/.ssh/authorized_keys` **on OLD** (not root's), and add `--old-user ubuntu --old-sudo` to the
+  `generate` command. The `ubuntu` user already has passwordless sudo, which `--old-sudo` needs.
+- Copy the small files between the VMs through your computer with
+  `multipass transfer hop-old:/root/rehearsal-expected.env .` (then `multipass transfer file hop-new:/home/ubuntu/`;
+  root-owned files: copy them to `/home/ubuntu` first with `sudo cp` and `sudo chown ubuntu`).
+- When finished: `./rehearsal/local-vms.sh down` deletes both VMs.
+
+This is the same flow on real Linux with real Docker, rsync, PostgreSQL and Nginx Proxy Manager, so it
+finds the same kinds of problems. It cannot show provider-specific behaviour or real internet latency.
+`local-vms.sh` is itself untested (I have no Multipass here): if a command in it fails, send me the message.
+
 ## 0. Prepare
 
 1. Create OLD and NEW. Note OLD's public IP (`OLD_IP`) and NEW's (`NEW_IP`).
