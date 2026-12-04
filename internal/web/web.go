@@ -121,6 +121,10 @@ func Assets() http.Handler {
 			ct = "text/css; charset=utf-8"
 		case ".ttf":
 			ct = "font/ttf"
+		case ".svg":
+			ct = "image/svg+xml"
+		case ".png":
+			ct = "image/png"
 		}
 		w.Header().Set("Content-Type", ct)
 		io.Copy(w, f)
@@ -159,6 +163,6 @@ func GatePage(w http.ResponseWriter, kind string) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hopover: %s</title><link rel="stylesheet" href="/assets/app.css"></head><body class="gate"><main class="gate-card" id="main"><p class="brand">Hopover</p><h1>%s</h1><p>%s</p><p>To get a new link, go to the terminal where <code>hopover select</code> is running and press <kbd>Enter</kbd>. It prints a fresh link; open that one.</p></main></body></html>`,
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hopover: %s</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/app.css"></head><body class="gate"><main class="gate-card" id="main"><p class="brand">Hopover</p><h1>%s</h1><p>%s</p><p>To get a new link, go to the terminal where <code>hopover select</code> is running and press <kbd>Enter</kbd>. It prints a fresh link; open that one.</p></main></body></html>`,
 		html.EscapeString(title), html.EscapeString(title), html.EscapeString(text))
 }

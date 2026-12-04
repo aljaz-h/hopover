@@ -1,26 +1,131 @@
-# Hopover
+<p align="center">
+  <img src="docs/brand/banner.png" alt="Hopover: move from one VPS to another, step by step." width="720">
+</p>
 
-Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
-(in later milestones) generates a resumable migration script.
+<p align="center">
+  <b>Scan an old server, choose what moves, and run a resumable migration on the new one.</b><br>
+  One static Go binary · Ubuntu and Debian x86-64 · web UI embedded, localhost only
+</p>
 
-**Status: milestones 1 to 4 and 6 built; milestone 5 (rehearsal kit) ready, not yet run on real servers.** `hopover scan` is read-only: it prints a summary
-and writes a JSON report. `hopover select` serves a localhost-only page where
-you choose what to move and see warnings. `hopover generate` writes a resumable
-migration script that you run on the NEW server. The three commands above
-never change any server; only the generated script does, and only as described below.
+---
 
-## Build and test
+Hopover looks at an old Ubuntu or Debian VPS, shows you everything that would
+have to move (Docker Compose projects, PostgreSQL, SQLite, Nginx Proxy Manager,
+volumes, cron jobs, backups), warns you about what could go wrong, and writes a
+**resumable script** that you run on the new server. The script pulls from the
+old server over temporary, host-key-pinned SSH.
 
-```bash
-go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o hopover ./cmd/hopover
-go test -race ./...
+> **Status.** The scanner, selection page, script generator and config review
+> are built and tested against fixtures. **They have not yet been run on real
+> servers.** Rehearse on two disposable VPSs first: see [`rehearsal/`](rehearsal/RUNBOOK.md).
+
+<p align="center">
+  <img src="docs/img/select.png" alt="The Hopover selection page: total size, per-project sizes, project cards, and warnings." width="900">
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["<b>1 Scan</b><br>old server<br>read-only"] --> B["<b>2 Select</b><br>old server<br>web page + warnings"]
+    B --> C["<b>3 Generate</b><br>writes migrate.sh"]
+    C --> D["<b>4 Migrate</b><br>new server<br>copy, cutover, verify"]
+    D --> E["<b>5 Review</b><br>new server<br>IP and domain changes"]
 ```
 
-`go.mod` pins Go 1.27.0; with Go ≥ 1.21 the toolchain is fetched automatically.
-The binary is static (`CGO_ENABLED=0`). Refresh golden files after an intended
-output change with `go test ./internal/scan -update` and review the diff.
+| Step | Command | Changes anything? |
+|---|---|---|
+| Scan | `hopover scan` | No. Strictly read-only; writes a JSON report. |
+| Select | `hopover select` | Writes only a selection file. |
+| Generate | `hopover generate` | Writes `migrate.sh`. Contacts no server. |
+| Migrate | `./migrate.sh …` on the new server | Yes, as listed [below](#running-the-migration-script). |
+| Review | `hopover review plan / apply / undo` | Only the changes you approve one by one. |
+| Watch | `hopover watch` | No. Read-only progress page. |
 
-## Usage
+## Quick start
+
+```bash
+# build
+go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o hopover ./cmd/hopover
+
+# on the OLD server
+sudo ./hopover scan --out report.json
+./hopover select --report report.json --out hopover-selection.json
+```
+
+`select` prints a one-time link. From your own computer, open an SSH tunnel and
+then the link in your browser:
+
+```bash
+ssh -L 8484:127.0.0.1:8484 user@old-server
+```
+
+After you press **Save selection**, the page shows the exact command to run next:
+
+```bash
+./hopover generate --report report.json --selection hopover-selection.json \
+  --old-host OLD_IP --ssh-key /root/hopover_key \
+  --old-host-fingerprint SHA256:... --out migrate.sh
+```
+
+`go.mod` pins Go 1.27.0 (fetched automatically by Go 1.21 or newer). The binary is
+static (`CGO_ENABLED=0`). Run the tests with `go test -race ./...`.
+
+## Safety rules
+
+These hold in every command and are covered by tests.
+
+- **Never deletes data on the old server.** Apps are stopped and jobs disabled there only at cutover, and `rollback-old` undoes both.
+- **The scan is read-only.** Files are opened with `O_NOFOLLOW`; commands run only if the full argument pattern is on the [allowlist](#the-scan); no database connections; `git` is never run.
+- **Localhost only.** Any non-loopback `--addr` is refused. Reach the page through an SSH tunnel.
+- **No secrets in reports, logs or scripts.** Environment values are recorded by name only, known secret patterns fail the scan, high-entropy values are redacted.
+- **Config changes only after you approve a before/after diff**, and never on lines that hold secrets.
+- **Test copies never run scheduled jobs.** Jobs are saved on the new server and installed only by `enable-jobs`.
+- **Every step is resumable.** A failed run says which step failed; run the same command again.
+
+## The selection page
+
+<p align="center">
+  <img src="docs/img/blocked.png" alt="A blocked selection: a project is selected without its database; the warning offers a Select button." width="900">
+</p>
+
+The page lists projects (with sizes), databases, Nginx Proxy Manager, volumes,
+jobs and backups, with sensible defaults. Orphaned volumes, low-confidence
+backups and containers started by hand are off until you choose them.
+Warnings update as you tick items. An error such as "this project needs its
+database" blocks saving, and the warning offers a button that selects what is
+missing.
+
+<table>
+<tr>
+<td width="62%" valign="top">
+
+- **Save selection** writes the selection file, then shows the exact next command. Nothing is generated or run from the page.
+- **Scan again** repeats the same fixed, read-only scan, only when you click, one at a time. A failed scan keeps the previous report. Your choices are kept by item ID; new items are marked *New* and left unselected.
+- **Lost link?** Press Enter in the terminal where `select` runs (or `kill -USR1 <pid>`) for a new one.
+- Every status carries a word and a symbol, never colour alone. It is keyboard accessible and responsive.
+
+</td>
+<td valign="top">
+<img src="docs/img/saved.png" alt="After saving: the command to run next, with a Copy button." width="300">
+</td>
+</tr>
+</table>
+
+<details>
+<summary><b>Access and security of the page</b></summary>
+
+- One-time link that works once and expires after 10 minutes unused.
+- HttpOnly, SameSite=Strict session cookie; idle timeout 30 minutes, 8 hours at most.
+- CSRF token on every POST; Host and Origin checks against DNS rebinding.
+- Strict Content-Security-Policy with no inline script or style, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+- Fonts (Poppins, JetBrains Mono) and all assets are embedded; the page loads nothing from outside.
+- Report data is rendered as text only. Writes only the selection file (mode 0600, symlinks refused) and, after Scan again, the report (atomic rename, mode 0600).
+- Flags: `--report`, `--out`, `--addr` (loopback only), `--no-scan`, `--compose-dir` (repeatable; use the same ones as for `scan`).
+
+</details>
+
+## The scan
 
 ```bash
 sudo ./hopover scan --verbose --out report.json
@@ -30,62 +135,47 @@ sudo ./hopover scan --verbose --out report.json
 ```
 
 Flags: `--root`, `--out` (default `hopover-report.json`, `-` = no file),
-`--format text|json`, `--no-sizes`, `--verbose`, `--max-depth`,
-`--max-entries`, `--max-file-bytes`, `--size-timeout`, `--compose-dir`
-(repeatable). Search roots: `/home /srv /opt /root /var/www` plus `--compose-dir`.
+`--format text|json`, `--no-sizes`, `--verbose`, `--max-depth`, `--max-entries`,
+`--max-file-bytes`, `--size-timeout`, `--compose-dir` (repeatable). Search roots:
+`/home /srv /opt /root /var/www` plus `--compose-dir`.
+Exit codes: `0` complete, `1` error, `2` partial (see `scan.partial` in the report).
 
-Exit codes: `0` complete, `1` error, `2` partial (some sections could not be
-collected; see `scan.partial` in the report).
+<details>
+<summary><b>What it reports</b></summary>
 
-## Choosing what to move (milestone 2)
+Compose projects (files, overrides, `.env` names, volumes, bind mounts with
+numeric UID/GID, external networks, images with exact running version and digest,
+local builds with git commit and an uncommitted-changes warning), Portainer
+stacks, plain `docker run` containers, PostgreSQL (container and host), SQLite
+files (by header, with `-wal`/`-shm`/`-journal`), Nginx Proxy Manager, cron jobs,
+systemd timers, scripts and the tools and credentials they use, backups (with
+reasons and confidence), orphaned volumes, listening ports, IPv4 and IPv6
+addresses, disk usage, and an `attention` list for manual items. The JSON schema
+is in `internal/report/types.go` (`schema_version` 1).
 
-```bash
-./hopover select --report report.json --out hopover-selection.json
-# from your own computer:
-ssh -L 8484:127.0.0.1:8484 user@old-server
-```
+</details>
 
-`select` prints a one-time link such as `http://127.0.0.1:8484/?t=...`; open it
-in your computer's browser through the tunnel. The link works once and expires
-after 10 minutes unused. Sessions end after 30 minutes idle (8 hours at most).
-**Lost the link or the page says the session ended?** Press Enter in the terminal
-where `select` runs (or `kill -USR1 <pid>`, the pid is printed) for a new one.
+<details>
+<summary><b>Backup confidence</b></summary>
 
-The page lists projects (with sizes), databases, Nginx Proxy Manager, volumes,
-jobs and backups with sensible defaults (orphaned volumes, low-confidence
-backups and manual containers start unselected). Warnings update as you tick
-items: missing volumes or databases, unselected dependents, local builds
-(uncommitted changes cannot be ruled out), orphaned volumes, credentials you
-must supply, Portainer stacks, unpinned image versions. A warning can offer a
-"Select ..." button that adds what is missing. Errors block saving.
+- **high**: a strong tool (pg_dump, pg_dumpall, sqlite3, restic, borg, rclone) is scheduled by cron or a timer.
+- **tar, rsync, zip, 7z and scp alone are never high.** They need another signal: a backup-like name, destination or dated output.
+- Everything else is medium or low; low-confidence finds are summarised as a count.
 
-* **Scan again** runs the same fixed, read-only scan as `hopover scan` on this
-  server, only when you click it, one at a time, with nothing from the browser in
-  the command. A failed scan keeps the previous report. Your choices are kept by
-  item ID; items that first appear are marked *New* and left unselected, and
-  items that vanished are listed. Turn it off with `--no-scan`; pass the same
-  `--compose-dir` values you used for `scan`. It is disabled when the report is
-  from another host.
-* **Save selection** writes the selection file and then shows the exact
-  `./hopover generate ...` command to run next. Nothing is generated or run from
-  the page. Values Hopover cannot know (old server IP, host key fingerprint) show
-  as `REPLACE_...` placeholders.
-* The steps 2 to 5 in the header are shown as not available yet; each states
-  which server it will use.
+</details>
 
-Safety: loopback only (any other `--addr` is refused); Host and Origin checks;
-one-time link, HttpOnly SameSite=Strict session cookie, and a CSRF token on every
-POST; a strict CSP with no inline script or style; `Referrer-Policy: no-referrer`
-and `Cache-Control: no-store`; report data is rendered as text only; fonts and
-all assets are embedded and nothing is loaded from outside. It writes only the
-selection file (mode 0600, symlinks refused) and, after "Scan again", the report
-(atomic rename, mode 0600). The `watch` page (milestone 6) is not yet on this
-design or login; that comes with milestone 4.
+<details>
+<summary><b>Scan safety details</b></summary>
 
-Screenshots of every state: `node tools/shots/shots.js <shots-binary> docs/screenshots`
-(build with `go build -o shots ./tools/shots`).
+- Symlinks are never followed out of the root; depth, entry count and file size are limited.
+- Commands run by absolute path of a root-owned binary, with a clean environment, no stdin, a timeout and an output cap.
+- With `--root` other than `/`, no commands run and the affected sections are marked partial.
+- Container commands, labels, healthchecks, errors and logs are scrubbed. Image digests, IDs, commit hashes and UUIDs are exempt from the entropy check.
+- The report is written with mode 0600.
 
-## Generating and running the migration script (milestone 3)
+</details>
+
+## Running the migration script
 
 ```bash
 ./hopover generate --report report.json --selection hopover-selection.json \
@@ -93,32 +183,31 @@ Screenshots of every state: `node tools/shots/shots.js <shots-binary> docs/scree
   --old-host-fingerprint SHA256:... --out migrate.sh
 ```
 
-Nothing is contacted when generating. The fingerprint is required: get it on
-the old server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Create a
-temporary key on the new server, add its public half to the old server's
-`authorized_keys`, copy `migrate.sh` over and run as root:
+The fingerprint is required. Get it on the old server with
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Create a temporary key on the
+new server, add its public half to the old server's `authorized_keys`, copy
+`migrate.sh` over, and run it there as root.
 
 | Command | What it does | Old server |
 |---|---|---|
-| `prepare` | OS/arch/disk/ports/SSH checks, installs rsync + Docker, creates external networks, pulls exact images (by digest; locally built images are copied exactly with `docker save`/`load`) | untouched |
-| `copy` | first rsync of project folders, bind mounts, named volumes; job definitions saved but not installed | read-only |
+| `prepare` | OS, arch, disk, port and SSH checks; installs rsync and Docker; creates external networks; pulls exact images by digest (locally built images are copied with `docker save`/`load`) | untouched |
+| `copy` | first rsync of project folders, bind mounts and named volumes; job definitions saved, not installed | read-only |
 | `cutover` | asks to confirm; disables the selected jobs, stops the selected containers (dependents first), `pg_dumpall`, final rsync, restores PostgreSQL, starts services in dependency order, verifies | stops containers and disables jobs only |
 | `rollback-old` | restarts what cutover stopped and restores the jobs | undoes the above |
 | `enable-jobs` | installs the saved cron jobs and timers here, after you tested | untouched |
 | `start`, `verify`, `status`, `reset-step ID` | re-run parts, list finished steps | |
 
-Every step is recorded under `/var/lib/hopover/done`. If a step fails the
-script says which one; run the same command again and finished steps are
-skipped. The script never deletes anything on the old server (`--delete` only
-removes files on the new server during the final sync), pins the old server's
-SSH host key, holds no secret values, and never enables scheduled jobs on the
-new server by itself. Anything it will not do (Portainer stacks, `docker run`
-containers, host PostgreSQL, a stopped database's raw files) is listed as
-MANUAL when you generate and again at the end of a run.
+Steps are recorded under `/var/lib/hopover/done`; finished steps are skipped on a
+re-run. `--delete` only removes files on the **new** server during the final sync.
+The script pins the old server's SSH host key, holds no secret values, refuses to
+start a second run while one is active, and never enables scheduled jobs by itself.
+Anything it will not do (Portainer stacks, `docker run` containers, host
+PostgreSQL, a stopped database's raw files) is listed as **MANUAL** when you
+generate and again at the end of a run.
 
-## Reviewing IP and domain changes (milestone 4)
+## Reviewing IP and domain changes
 
-Run on the NEW server after `copy`/`cutover`, once the files are in place:
+Run on the **new** server once the files are in place:
 
 ```bash
 ./hopover review plan --report report.json --selection hopover-selection.json \
@@ -128,98 +217,69 @@ Run on the NEW server after `copy`/`cutover`, once the files are in place:
 ./hopover review undo  --plan hopover-changes.json
 ```
 
-`plan` is read-only. It looks for the old server's public IPs (from the report,
-plus `--old-ip`) and any `--domain` pairs in text files of the selected
-projects and, through the admin API, in Nginx Proxy Manager proxy hosts,
-redirection hosts and streams. The IP changes on every migration, so
-`--new-ipv4` is required; domain changes are optional. It prints a
-before/after for every hit and the DNS records you need to set (Hopover never
-changes DNS).
+`plan` is read-only. It finds the old public IPs (and optional domain pairs) in
+the selected projects' text files and, through the admin API, in Nginx Proxy
+Manager proxy hosts, redirections and streams, and prints a before/after for
+every hit plus the DNS records to set. Hopover never changes DNS.
 
-`apply` shows each change again and changes it only if you answer yes (or list
-its id in `--approve`; it refuses to run unattended without that). Before
-writing it re-checks that the line or NPM field still equals the "before"; if
-not, nothing is written. Files are backed up once as `name.hopover-bak` and
-replaced atomically with the same mode and owner; NPM fields are patched and
-re-read. Lines that hold a secret, and domain changes on NPM hosts that have a
-certificate, are shown as MANUAL and never applied.
+`apply` shows each change again and writes it only if you say yes. It re-checks
+that the line still equals the "before", backs the file up once as
+`name.hopover-bak`, replaces it atomically with the same mode and owner, and can
+undo. Lines with secrets, and domain changes on NPM hosts with a certificate, are
+shown as MANUAL and never applied. NPM credentials come from a mode-600 file or
+`HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never the command line; the API URL
+must be loopback.
 
-The NPM login is read from a mode-600 file (email on line 1, password on
-line 2) or `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never from the command
-line. The API URL must be loopback; the token stays in memory.
-
-## Live progress (milestone 6)
-
-While `migrate.sh` runs on the new server, start the watcher in another terminal:
+## Watching progress
 
 ```bash
-sudo ./hopover watch            # then, from your computer: ssh -L 8585:127.0.0.1:8585 root@NEW
+sudo ./hopover watch      # from your computer: ssh -L 8585:127.0.0.1:8585 root@NEW
 ```
 
-`http://127.0.0.1:8585/` shows every step as pending / running / done / failed
-(with the file or folder being copied, the rsync percentage, speed and time
-left), a log tail, and the **paired old server's** container states
-(`running` / `exited`), so you can see cutover stop the old apps. It is
-read-only and localhost-only: it has no start/stop/change controls and no POST
-routes, and the only thing it ever runs on the old server is the single fixed
-command `docker ps -a` through the script's host-key-pinned SSH wrapper. It
-reads the script's state directory (`steps.tsv`, `events.log`, `run.pid`, the
-log), refuses symlinks, and scrubs log lines before showing them. The script
-itself now refuses to start a second run while one is active, so a cutover
-cannot be launched twice by mistake.
+`http://127.0.0.1:8585/` shows each step as pending, running, done or failed
+(with rsync percentage, speed and time left), a log tail, and the old server's
+container states. It is read-only with no POST routes; the only command it runs
+on the old server is the fixed `docker ps -a` through the script's pinned SSH
+wrapper. It is not yet on the new design or login.
 
-## Rehearsal between two fresh servers (milestone 5)
+## Rehearsal
 
-`rehearsal/` holds a kit for proving the whole flow on two disposable VPSs before
-touching a real one: `seed-old.sh` builds a realistic old server (Compose apps
-with PostgreSQL and a live-writing SQLite worker, a locally built image, Nginx
-Proxy Manager, a `docker run` container, a cron backup, fake canary secrets),
-`check-old.sh` and `check-new.sh` verify the result, and `RUNBOOK.md` is the
-step-by-step with expected output, a rollback test and a results table.
-`seed-old.sh` refuses to run without `--i-am-on-a-throwaway-server`.
+[`rehearsal/`](rehearsal/RUNBOOK.md) is a kit for proving the whole flow on two
+disposable VPSs before touching a real one. `seed-old.sh` builds a realistic old
+server (Compose apps with PostgreSQL and a live-writing SQLite worker, a locally
+built image, Nginx Proxy Manager, a `docker run` container, a cron backup, fake
+canary secrets); `check-old.sh` and `check-new.sh` verify the result; the runbook
+has expected output, a rollback test and a results table. `seed-old.sh` refuses to
+run without `--i-am-on-a-throwaway-server`.
 
-## What it reports
+## Roadmap
 
-Compose projects (files, overrides, .env names, volumes, bind mounts with
-numeric UID/GID, external networks, images with exact running version/digest,
-local builds with git commit and an uncommitted-changes warning), Portainer
-stacks, plain `docker run` containers, PostgreSQL (container and host),
-SQLite files (by header, with -wal/-shm/-journal), Nginx Proxy Manager,
-cron jobs, systemd timers, scripts and the tools/credentials they use,
-backups (with reasons and confidence), orphaned volumes, listening ports,
-IPv4/IPv6 addresses, disk usage, and an `attention` list for manual items.
-
-The JSON schema is in `internal/report/types.go` (`schema_version` 1).
-
-## Backup confidence
-
-- **high**: a strong tool (pg_dump, pg_dumpall, sqlite3, restic, borg, rclone)
-  is scheduled by cron or a timer.
-- **tar / rsync / zip / 7z / scp alone are never high**: they need another
-  signal (backup-like name, destination, or dated output). Existing output
-  files do not count for these tools.
-- Everything else is medium/low; low-confidence finds are summarised as a count.
-
-## Safety model
-
-- Strictly read-only. Files are opened `O_NOFOLLOW`, only regular files;
-  symlinks are never followed out of the root; depth, entry count and file
-  size are limited.
-- Commands run only if the full argument pattern is on the allowlist, by
-  absolute path of a root-owned binary, with a clean environment, no stdin,
-  a timeout and an output cap. `git` is never run (commits come from `.git`).
-- With `--root` other than `/`, no commands run; affected sections are partial.
-- No database connections.
-- Secrets: environment variables are recorded by name only. Known secret
-  patterns make the scan fail; high-entropy values are replaced with
-  `[REDACTED]` plus a warning (image digests, IDs, commit hashes, UUIDs are
-  exempt). Container commands, labels, healthchecks, errors and logs are scrubbed.
-- The report is written with mode 0600.
+| | Milestone | State |
+|---|---|---|
+| 1 | Scanner with JSON report | Built, tested |
+| 2 | Selection page with warnings | Built, tested |
+| 3 | Migration script (pre-flight, copy, cutover, verify, resume) | Built, tested with fake binaries; not run on real servers |
+| 4 | Config review in the UI, progress and finish screens | CLI built; UI screens to do |
+| 5 | Rehearsal between two disposable servers | Kit ready; not yet run |
+| 6 | Paired mode with one-time code, encrypted connection, live progress | Read-only watcher built; pairing to do |
 
 ## Known limits
 
-Compose merging is approximate (`include`/`extends` not followed; no
-`docker compose config`, since it prints secrets); rootless or non-default
-Docker sockets are unsupported; files can change during the scan (no TOCTOU
-protection); the entropy check can produce false positives (the value is
-redacted and a warning is added).
+Compose merging is approximate (`include` and `extends` are not followed; no
+`docker compose config`, since it prints secrets). Rootless or non-default Docker
+sockets are unsupported. Files can change during the scan (no TOCTOU protection).
+The entropy check can produce false positives; the value is redacted and a
+warning is added.
+
+## Development
+
+```bash
+go test -race ./...                         # all tests
+go test ./internal/scan -update             # refresh golden files after an intended change
+go build -o shots ./tools/shots             # the selection page with a scripted scan
+node tools/shots/shots.js ./shots docs/screenshots   # screenshots of every state
+```
+
+The logo and banner are in [`docs/brand/`](docs/brand/). Fonts are Poppins and
+JetBrains Mono under the SIL Open Font License (licences are in
+`internal/web/assets/fonts/`).

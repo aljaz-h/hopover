@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Hopover">
+  <rect width="64" height="64" rx="16" fill="#1A191C"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" fill="none" stroke="#39373D" stroke-width="3"/>
+  <path d="M17 41Q32 3 47 41" fill="none" stroke="#CAD2FD" stroke-width="5" stroke-linecap="round"/>
+  <line x1="9" y1="50" x2="55" y2="50" stroke="#39373D" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="16" cy="46" r="5.5" fill="#1A191C" stroke="#CAD2FD" stroke-width="4"/>
+  <circle cx="48" cy="46" r="6" fill="#CAD2FD"/>
+</svg>

@@ -39,7 +39,7 @@ const W = { width: 1360, height: 900 };
   const run = async (name, fn, opts = {}) => {
     if (only.length && !only.includes(name)) return;
     const srv = await start(name, opts.report || golden, opts.args || []);
-    const ctx = await browser.newContext({ viewport: opts.viewport || W, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+    const ctx = await browser.newContext({ viewport: opts.viewport || W, deviceScaleFactor: Number(process.env.SCALE || 2), reducedMotion: 'reduce' });
     const page = await ctx.newPage();
     const errs = [];
     page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });

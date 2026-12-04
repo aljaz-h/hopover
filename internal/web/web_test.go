@@ -207,6 +207,11 @@ func TestAssetsEmbeddedAndNoExternalReferences(t *testing.T) {
 			}
 		}
 	}
+	for f, want := range map[string]string{"/assets/favicon.svg": "image/svg+xml", "/assets/favicon-32.png": "image/png", "/assets/apple-touch-icon.png": "image/png"} {
+		if code, ct, body := get(f); code != 200 || ct != want || len(body) < 200 {
+			t.Errorf("%s: %d %s", f, code, ct)
+		}
+	}
 	if code, _, _ := get("/assets/../index.go"); code == 200 {
 		t.Error("path escape served")
 	}
