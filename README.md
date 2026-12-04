@@ -42,21 +42,48 @@ collected; see `scan.partial` in the report).
 ```bash
 ./hopover select --report report.json --out hopover-selection.json
 # from your own computer:
-ssh -L 8484:127.0.0.1:8484 user@old-server   # then open http://127.0.0.1:8484/
+ssh -L 8484:127.0.0.1:8484 user@old-server
 ```
 
-The page lists projects, databases, Nginx Proxy Manager, volumes, jobs and
-backups with sensible defaults (orphaned volumes, low-confidence backups and
-manual containers start unselected). Warnings update as you tick items:
-missing volumes or databases, unselected dependents, local builds
+`select` prints a one-time link such as `http://127.0.0.1:8484/?t=...`; open it
+in your computer's browser through the tunnel. The link works once and expires
+after 10 minutes unused. Sessions end after 30 minutes idle (8 hours at most).
+**Lost the link or the page says the session ended?** Press Enter in the terminal
+where `select` runs (or `kill -USR1 <pid>`, the pid is printed) for a new one.
+
+The page lists projects (with sizes), databases, Nginx Proxy Manager, volumes,
+jobs and backups with sensible defaults (orphaned volumes, low-confidence
+backups and manual containers start unselected). Warnings update as you tick
+items: missing volumes or databases, unselected dependents, local builds
 (uncommitted changes cannot be ruled out), orphaned volumes, credentials you
 must supply, Portainer stacks, unpinned image versions. A warning can offer a
 "Select ..." button that adds what is missing. Errors block saving.
 
-Safety: it listens on loopback only (any other `--addr` is refused), checks the
-Host and Origin headers, requires a random per-run token on every POST, sends
-a strict CSP, renders report data as text only, and writes only the selection
-file (mode 0600, symlinks refused). It never touches the server it describes.
+* **Scan again** runs the same fixed, read-only scan as `hopover scan` on this
+  server, only when you click it, one at a time, with nothing from the browser in
+  the command. A failed scan keeps the previous report. Your choices are kept by
+  item ID; items that first appear are marked *New* and left unselected, and
+  items that vanished are listed. Turn it off with `--no-scan`; pass the same
+  `--compose-dir` values you used for `scan`. It is disabled when the report is
+  from another host.
+* **Save selection** writes the selection file and then shows the exact
+  `./hopover generate ...` command to run next. Nothing is generated or run from
+  the page. Values Hopover cannot know (old server IP, host key fingerprint) show
+  as `REPLACE_...` placeholders.
+* The steps 2 to 5 in the header are shown as not available yet; each states
+  which server it will use.
+
+Safety: loopback only (any other `--addr` is refused); Host and Origin checks;
+one-time link, HttpOnly SameSite=Strict session cookie, and a CSRF token on every
+POST; a strict CSP with no inline script or style; `Referrer-Policy: no-referrer`
+and `Cache-Control: no-store`; report data is rendered as text only; fonts and
+all assets are embedded and nothing is loaded from outside. It writes only the
+selection file (mode 0600, symlinks refused) and, after "Scan again", the report
+(atomic rename, mode 0600). The `watch` page (milestone 6) is not yet on this
+design or login; that comes with milestone 4.
+
+Screenshots of every state: `node tools/shots/shots.js <shots-binary> docs/screenshots`
+(build with `go build -o shots ./tools/shots`).
 
 ## Generating and running the migration script (milestone 3)
 

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hopover: choose what to move</title>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="brand" aria-label="Hopover">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><circle cx="14" cy="14" r="13" fill="none" stroke="#CAD2FD" stroke-width="2"/><path d="M7 17c3-9 11-9 14 0" fill="none" stroke="#CAD2FD" stroke-width="2.4" stroke-linecap="round"/><circle cx="21" cy="17" r="2.4" fill="#CAD2FD"/></svg>
+    <span>Hopover</span>
+  </div>
+  <nav aria-label="Migration steps">
+    <ol class="steps">
+      <li><a class="step current" href="/" aria-current="step"><span class="n" aria-hidden="true">1</span><span class="t">Scan &amp; select<small>Old server</small></span></a></li>
+      <li><span class="step off" aria-disabled="true"><span class="n" aria-hidden="true">2</span><span class="t">Pre-flight<small>New server<span class="sr-only">, not available yet</span></small></span></span></li>
+      <li><span class="step off" aria-disabled="true"><span class="n" aria-hidden="true">3</span><span class="t">Review<small>New server<span class="sr-only">, not available yet</span></small></span></span></li>
+      <li><span class="step off" aria-disabled="true"><span class="n" aria-hidden="true">4</span><span class="t">Migrate<small>New server<span class="sr-only">, not available yet</span></small></span></span></li>
+      <li><span class="step off" aria-disabled="true"><span class="n" aria-hidden="true">5</span><span class="t">Finish<small>New server<span class="sr-only">, not available yet</span></small></span></span></li>
+    </ol>
+  </nav>
+  <div class="hostchip" id="hostchip" hidden></div>
+</header>
+<div id="banners"></div>
+<main id="main" tabindex="-1">
+  <div id="app" aria-busy="true">
+    <section class="panel skeleton" aria-label="Loading">
+      <p class="muted">Loading the scan report…</p>
+      <div class="sk l1"></div><div class="sk l2"></div><div class="sk l3"></div>
+    </section>
+  </div>
+</main>
+<footer class="foot">
+  <span>Hopover runs only on this machine. Fonts: Poppins and JetBrains Mono (SIL Open Font License), bundled.</span>
+</footer>
+<div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<div id="modal-root"></div>
+<noscript><p class="panel">Hopover needs JavaScript for this page. It loads nothing from outside this machine.</p></noscript>
+</body>
+</html>

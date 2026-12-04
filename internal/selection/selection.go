@@ -45,6 +45,7 @@ type Item struct {
 	Default   bool     `json:"default"` // preselected
 	Tags      []string `json:"tags,omitempty"`
 	Manual    bool     `json:"manual,omitempty"` // cannot be migrated automatically
+	Summary   string   `json:"summary,omitempty"`
 }
 
 // Warning is a finding about the current choice.
@@ -68,6 +69,9 @@ type File struct {
 	SchemaVersion int      `json:"schema_version"`
 	ReportTime    string   `json:"report_generated_at"`
 	Selected      []string `json:"selected"`
+	// Known lists every item id that existed when the selection was saved,
+	// so a later scan can tell new items from items that were left out.
+	Known []string `json:"known,omitempty"`
 }
 
 // Index holds a report and the lookups built from it.
@@ -78,14 +82,12 @@ type Index struct {
 
 	projects map[string]*report.ComposeProject // by name
 	volumes  map[string]*report.Volume         // by id
-	size     map[string]int64                  // item id -> size
-	known    map[string]bool
 }
 
 // Build indexes the report.
 func Build(r *report.Report) *Index {
 	x := &Index{R: r, byID: map[string]*Item{}, projects: map[string]*report.ComposeProject{},
-		volumes: map[string]*report.Volume{}, size: map[string]int64{}, known: map[string]bool{}}
+		volumes: map[string]*report.Volume{}}
 	add := func(it Item) {
 		it.Tags = append([]string(nil), it.Tags...)
 		x.Items = append(x.Items, it)
@@ -115,7 +117,6 @@ func Build(r *report.Report) *Index {
 		}
 		add(Item{ID: p.ID, Group: GroupPostgres, Name: name, Detail: "PostgreSQL " + p.Version + " (" + p.Location + "), dump and restore",
 			State: runState(p.Running), SizeBytes: p.SizeBytes, SizeKnown: p.SizeKnown, Default: true})
-		x.size[p.ID], x.known[p.ID] = p.SizeBytes, p.SizeKnown
 	}
 	for _, s := range r.Databases.SQLite {
 		sz := s.SizeBytes
@@ -124,12 +125,10 @@ func Build(r *report.Report) *Index {
 		}
 		add(Item{ID: s.ID, Group: GroupSQLite, Name: s.Path, Detail: "copied after the app is stopped",
 			State: runState(s.AppRunning), SizeBytes: sz, SizeKnown: true, Default: true})
-		x.size[s.ID], x.known[s.ID] = sz, true
 	}
 	for _, n := range r.NginxProxyManager {
 		add(Item{ID: n.ID, Group: GroupNPM, Name: n.Container, Detail: "version " + n.Version + ", data + Let's Encrypt + database",
 			State: runState(n.Running), SizeBytes: n.DataSize + n.LESize, SizeKnown: n.SizesKnown, Default: true})
-		x.size[n.ID], x.known[n.ID] = n.DataSize+n.LESize, n.SizesKnown
 	}
 	for i := range r.Volumes {
 		v := &r.Volumes[i]
@@ -137,7 +136,6 @@ func Build(r *report.Report) *Index {
 		add(Item{ID: v.ID, Group: GroupVolume, Name: v.Name, Detail: v.Reason, State: v.Status,
 			SizeBytes: v.SizeBytes, SizeKnown: v.SizeKnown,
 			Default: v.Status != "orphaned" && !v.Anonymous, Tags: volTags(v)})
-		x.size[v.ID], x.known[v.ID] = v.SizeBytes, v.SizeKnown
 	}
 	for _, j := range r.Jobs {
 		add(Item{ID: j.ID, Group: GroupJob, Name: j.Command, Detail: j.Kind + " " + j.Schedule + " (" + j.Source + ")",
@@ -150,6 +148,7 @@ func Build(r *report.Report) *Index {
 	for i := range x.Items {
 		x.byID[x.Items[i].ID] = &x.Items[i]
 	}
+	x.fillProjects()
 	return x
 }
 
@@ -217,13 +216,8 @@ func (x *Index) Evaluate(selected []string) Result {
 			continue
 		}
 		res.Selected++
-		if sz, ok := x.size[id]; ok {
-			res.TotalBytes += sz
-			if !x.known[id] {
-				res.UnknownSizes++
-			}
-		}
 	}
+	res.TotalBytes, res.UnknownSizes = x.total(sel)
 	r := x.R
 
 	// Compose projects.
@@ -515,7 +509,12 @@ func (x *Index) Save(path string, selected []string) error {
 		}
 	}
 	sort.Strings(ids)
-	f := File{SchemaVersion: SchemaVersion, ReportTime: x.R.GeneratedAt, Selected: ids}
+	known := make([]string, 0, len(x.Items))
+	for _, it := range x.Items {
+		known = append(known, it.ID)
+	}
+	sort.Strings(known)
+	f := File{SchemaVersion: SchemaVersion, ReportTime: x.R.GeneratedAt, Selected: ids, Known: known}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err

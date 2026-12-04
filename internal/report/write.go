@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -35,3 +36,40 @@ func Write(path string, r *Report) error {
 
 // JSON returns the indented JSON form.
 func JSON(r *Report) ([]byte, error) { return json.MarshalIndent(r, "", "  ") }
+
+// WriteAtomic writes the report to a temporary file in the same folder and
+// renames it over path, so a reader (or a crash) never sees half a report.
+// The file has mode 0600. An existing non-regular path is refused.
+func WriteAtomic(path string, r *Report) error {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s exists and is not a regular file", path)
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".hopover-report-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	fail := func(err error) error { tmp.Close(); os.Remove(name); return err }
+	if err := tmp.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
+}
