@@ -542,34 +542,45 @@ func key(f string) string { return strings.ReplaceAll(f, "/", "_") }
 // $STATE expands but report data never does.
 func st(dir, rest string) string { return `"$STATE/` + dir + `"` + q(rest) }
 
+// keepOnce records the original state of something before it is changed. It is
+// written to a .part file and renamed, and never overwritten: a repeated step (after
+// an interrupt) would otherwise save the already-changed state as the "original" and
+// rollback would restore the wrong thing.
+func keepOnce(dst, fetch string) string {
+	return fmt.Sprintf(`[ -s %s ] || { %s >%s && [ -s %s ] && mv %s %s; }`, dst, fetch, dst+`.part`, dst+`.part`, dst+`.part`, dst)
+}
+
 func (o jobOp) disableCmd(i int) string {
 	switch o.kind {
 	case "timer":
 		k := st("jobs-bak", "/"+o.unit+".state")
-		return fmt.Sprintf(`old_root %s >%s 2>/dev/null || true; [ "$(cat %s)" = enabled ] && old_root %s || true`,
-			q("systemctl is-enabled "+q(o.unit)), k, k, q("systemctl disable --now "+q(o.unit)))
+		kp := st("jobs-bak", "/"+o.unit+".state.part")
+		return fmt.Sprintf(`[ -s %s ] || { old_root %s >%s 2>/dev/null || true; if [ -s %s ]; then mv %s %s; else rm -f %s; fi; }; [ "$(cat %s 2>/dev/null)" = enabled ] && old_root %s || true`,
+			k, q("systemctl is-enabled "+q(o.unit)), kp, kp, kp, k, kp, k, q("systemctl disable --now "+q(o.unit)))
 	case "chmod":
 		m := st("jobs-bak", "/"+key(o.file)+".mode")
-		return fmt.Sprintf(`old_root %s >%s && old_root %s`, q("stat -c %a "+q(o.file)), m, q("chmod a-x "+q(o.file)))
+		return fmt.Sprintf(`%s; old_root %s`, keepOnce(m, "old_root "+q("stat -c %a "+q(o.file))), q("chmod a-x "+q(o.file)))
 	}
 	bak := st("jobs-bak", "/"+key(o.file))
 	awk := `want="$HOPOVER_WANT" awk -v n=` + strconv.Itoa(o.line) + ` 'NR==n{ if ($0 ~ /^#hopover-disabled# /) {print; next} if (index($0, ENVIRON["want"])==0) bad=1; print "#hopover-disabled# " $0; next } {print} END{exit bad}'`
 	remote := fmt.Sprintf(`HOPOVER_WANT=%s; export HOPOVER_WANT; t=$(mktemp) && %s %s >"$t" && cat "$t" >%s; rc=$?; rm -f "$t"; exit $rc`, q(o.cmd), awk, q(o.file), q(o.file))
-	return fmt.Sprintf(`[ -e %s ] || old_root %s >%s; old_root %s || { warn %s; echo %s >>"$STATE/manual-disable"; }`,
-		bak, q("cat "+q(o.file)), bak, q(remote),
+	return fmt.Sprintf(`%s; old_root %s || { warn %s; echo %s >>"$STATE/manual-disable"; }`,
+		keepOnce(bak, "old_root "+q("cat "+q(o.file))), q(remote),
 		q(fmt.Sprintf("could not disable line %d of %s (it changed since the scan): disable it by hand", o.line, o.file)),
 		q(fmt.Sprintf("line %d of %s", o.line, o.file)))
 }
 
+// restoreCmd puts the original back and then forgets the saved copy, so a later
+// cutover saves a fresh one (the file may have been edited in between).
 func (o jobOp) restoreCmd(i int) string {
 	switch o.kind {
 	case "timer":
 		k := st("jobs-bak", "/"+o.unit+".state")
-		return fmt.Sprintf(`[ "$(cat %s 2>/dev/null)" = enabled ] && old_root %s || true`, k, q("systemctl enable --now "+q(o.unit)))
+		return fmt.Sprintf(`if [ -f %s ]; then if [ "$(cat %s)" = enabled ]; then old_root %s && rm -f %s || true; else rm -f %s; fi; fi`, k, k, q("systemctl enable --now "+q(o.unit)), k, k)
 	case "chmod":
 		m := st("jobs-bak", "/"+key(o.file)+".mode")
-		return fmt.Sprintf(`[ -f %s ] && old_root "chmod $(cat %s) "%s || true`, m, m, q(q(o.file)))
+		return fmt.Sprintf(`[ -f %s ] && old_root "chmod $(cat %s) "%s && rm -f %s || true`, m, m, q(q(o.file)), m)
 	}
 	bak := st("jobs-bak", "/"+key(o.file))
-	return fmt.Sprintf(`[ -f %s ] && old_root %s <%s || true`, bak, q("cat >"+q(o.file)), bak)
+	return fmt.Sprintf(`[ -f %s ] && old_root %s <%s && rm -f %s || true`, bak, q("cat >"+q(o.file)), bak, bak)
 }

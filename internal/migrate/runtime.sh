@@ -25,6 +25,23 @@ on_error() {
 }
 trap on_error ERR
 
+# Ctrl-C, kill or a closed terminal in the middle of a step: say so, record it for
+# `hopover watch`, and leave the step unrecorded so the same command resumes it.
+on_signal() {
+  trap - ERR INT TERM HUP
+  if [ -n "$CURRENT_STEP" ]; then
+    event fail "$CURRENT_STEP" "interrupted ($1)"
+    log "INTERRUPTED at step '$CURRENT_STEP' ($1). It is not recorded as done; nothing on the old server was deleted."
+    log "Run the same command again to resume. To put the old server back as it was, run: rollback-old"
+  else
+    log "interrupted ($1)"
+  fi
+  exit 130
+}
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+trap 'on_signal HUP' HUP
+
 init_state() {
   mkdir -p "$STATE/done" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
   chmod 700 "$STATE" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
@@ -38,7 +55,7 @@ acquire_run() {
   local pid
   if [ -f "$STATE/run.pid" ]; then
     pid="$(cat "$STATE/run.pid" 2>/dev/null)"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another run of this script is active (pid $pid)"; fi
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another run of this script is active (pid $pid). If you are sure it is not, delete $STATE/run.pid"; fi
   fi
   echo "$$" >"$STATE/run.pid"
   trap 'rm -f "$STATE/run.pid"' EXIT

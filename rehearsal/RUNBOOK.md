@@ -1,59 +1,103 @@
-# Hopover rehearsal: two fresh servers
+# Hopover rehearsal: two disposable servers
 
-Goal: prove the whole flow (scan, select, generate, copy, cutover, verify, review, rollback)
-on two disposable VPSs before you trust it with a real one. Nothing here touches a real
-server. **Both machines are destroyed at the end.**
+**Goal:** prove the whole flow on two throwaway VPSs before you trust it with a real one:
+scan, select, generate, copy, cutover, verify, **an interrupted run that resumes**, **a
+rollback**, a second cutover, and **a check that no data was lost, changed or doubled**.
 
-You need:
+Nothing here touches a real server. **Both machines are destroyed at the end.** Nothing in
+this kit has been run on real servers yet: expect to find things. A failed step is a
+finding, not a failure of the rehearsal; write down the exact message.
 
-- Two fresh Ubuntu or Debian x86-64 VPSs, same provider, **private network or public IPs**
-  that can reach each other on SSH. Call them OLD and NEW. About 2 vCPU / 2 GB / 20 GB each
-  is plenty. Expect roughly one to two hours and a few cents of hosting.
-- Your own computer, to hold the files you copy between them.
-- This repository, built: `go build -o hopover ./cmd/hopover` (Go 1.27 downloads itself).
+## What this proves, and what it cannot
 
-Record anything surprising in the results table at the bottom. A failed step is a
-finding, not a failure of the rehearsal.
+| What | Proven by | Where |
+|---|---|---|
+| PostgreSQL (20 000 rows, no primary key, plus a live heartbeat) arrives exactly, never doubled | `check-new.sh`: exact count and sha256 of content | NEW |
+| SQLite (20 000 rows plus a live WAL-mode heartbeat) arrives exactly and passes `integrity_check` | `check-new.sh` | NEW |
+| A 300 MiB file and a 200 MiB file written after the first copy arrive intact | sha256 in `check-new.sh` | NEW |
+| An interrupted copy resumes (Ctrl-C) | `interrupt-test.sh` step 5 | NEW |
+| A **killed** cutover (no cleanup) resumes, and rollback still restores every job | `interrupt-test.sh` step 7 + `check-old.sh --after-rollback` | both |
+| Rollback puts OLD back byte-for-byte and stops the copies on NEW | `check-old.sh --after-rollback`, `check-new.sh --after-rollback` | both |
+| A second cutover after rollback restores the **new** dump into a clean database | `check-new.sh` after step 10 (exact count: nothing doubled) | NEW |
+| An interrupted PostgreSQL restore resumes | `interrupt-test.sh` step 10 | NEW |
+| Nothing on OLD was deleted | `check-old.sh` | OLD |
+| No secret value in anything Hopover wrote | `check-new.sh`, `evidence.sh` | NEW |
+| Nginx Proxy Manager API changes work against a real NPM | step 11 (by hand) | NEW |
+
+The same logic is covered by automated tests with fake servers (`go test ./internal/migrate`),
+including a real SIGINT and SIGKILL in the middle of a step. What only real servers can show:
+real Docker, rsync over a real network, real PostgreSQL and NPM, real timing.
+
+## You need
+
+- Two fresh **Ubuntu or Debian x86-64** VPSs from one provider, about 2 vCPU / 2 GB RAM /
+  25 GB disk each (the seed writes about 500 MiB of random data; NEW needs the same again).
+  Call them **OLD** and **NEW**. NEW must be able to reach OLD on SSH (port 22).
+  Expect one to two hours and a few cents of hosting.
+- Your own computer, to carry a few small files between the two servers.
+- This repository built on your computer: `go build -o hopover ./cmd/hopover`
+  (Go 1.27 downloads itself).
+- Nothing real on either server. Use a fresh project at the provider so a mistake cannot
+  reach anything else.
 
 ## 0. Prepare
 
-1. Create OLD and NEW. Note OLD's public IP (`OLD_IP`) and NEW's (`NEW_IP`), and IPv6 if any.
-2. Copy `hopover` and the `rehearsal/` folder to both. (`scp -r rehearsal hopover root@OLD:`)
-3. On OLD, get the SSH host key fingerprint:
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` and note the `SHA256:...` part.
+1. Create OLD and NEW. Note OLD's public IP (`OLD_IP`) and NEW's (`NEW_IP`).
+2. Copy `hopover` and the `rehearsal/` folder to both:
+   `scp -r hopover rehearsal root@OLD:` and the same to NEW.
+3. On OLD, note the SSH host key fingerprint:
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (the `SHA256:...` part). The page shows
+   it for you later if Hopover runs on OLD.
 
 ## 1. Seed OLD (on OLD)
 
 ```bash
-sudo ./rehearsal/seed-old.sh --i-am-on-a-throwaway-server
+sudo ./rehearsal/seed-old.sh --i-am-on-a-throwaway-server        # REHEARSAL_BIG_MB=300 by default
 ```
 
-It builds: a Compose project (PostgreSQL 16, nginx, a locally built worker writing to
-PostgreSQL and SQLite every 3 s), Nginx Proxy Manager 2.11.3, a `docker run` Redis, a cron
-backup with dated output, and fake secrets. Copy `/root/rehearsal-expected.env` and
-`/root/rehearsal-canaries.txt` to your computer.
+It builds a Compose project (PostgreSQL 16, nginx, a locally built worker that writes to
+PostgreSQL and SQLite every 3 s), Nginx Proxy Manager 2.11.3, a `docker run` Redis, and the
+three kinds of job (a cron line, a **systemd timer**, an executable **cron.daily script**),
+plus fake canary secrets and the fixed data sets. It finishes in a few minutes.
+
+Copy `/root/rehearsal-expected.env` and `/root/rehearsal-canaries.txt` to your computer, then to
+NEW (`/root/`). They hold only fake values.
 
 Optional, recommended: tunnel to NPM (`ssh -L 8181:127.0.0.1:81 root@OLD`), open
-`http://127.0.0.1:8181`, create the admin user and one proxy host
-`rehearsal.example.test` forwarding to `OLD_IP:8081`. This exercises step 8.
+`http://127.0.0.1:8181`, create the admin user and one proxy host `rehearsal.example.test`
+forwarding to `OLD_IP:8081`. This is for step 11.
 
 ## 2. Scan and select (on OLD)
 
 ```bash
 sudo ./hopover scan --verbose --out report.json
-./hopover select --report report.json     # tunnel: ssh -L 8484:127.0.0.1:8484 root@OLD
+./hopover select --report report.json --out hopover-selection.json
 ```
 
-Expect: projects `rehearsal` and `rehearsal-proxy`, PostgreSQL in `rehearsal-db-1`, the SQLite
-file, NPM 2.11.3, `legacy-redis` flagged as manual, a high-confidence backup job. Select
-everything except `legacy-redis`, save.
+`select` prints a **one-time link**. From your computer: `ssh -L 8484:127.0.0.1:8484 root@OLD`,
+then open the link in your browser. (Link used up, or the page says the session ended? Press
+Enter in the terminal for a new one.)
 
-**Check:** `grep -c Canary report.json hopover-selection.json` prints 0 for both.
+**Check on the page:**
 
-## 3. Generate (on OLD, or anywhere)
+- Projects `rehearsal` and `rehearsal-proxy`; PostgreSQL in `rehearsal-db-1`; the SQLite file; NPM 2.11.3.
+- `legacy-redis` is listed under **Needs attention** and is off.
+- Under **Jobs and backups**: the cron line, the systemd timer, the `cron.daily` script, and a high-confidence backup.
+- The total is about 0.5 GiB and **does not** include the PostgreSQL data volume twice.
+- Untick `rehearsal-db-1` while `rehearsal` is ticked: a **Must fix** appears and **Save selection** is blocked. Tick it again.
+- Click **Scan again** once. Your ticks are kept and nothing is marked New.
 
-On NEW: `ssh-keygen -t ed25519 -f /root/hopover_key -N ''`; add `/root/hopover_key.pub`
-to `/root/.ssh/authorized_keys` on OLD (temporary).
+Select everything except `legacy-redis` and click **Save selection**. The page shows the exact
+`./hopover generate ...` command; keep that page open.
+
+**Check:** `grep -c Canary report.json hopover-selection.json` prints `0` for both.
+
+## 3. Generate (on OLD)
+
+On NEW: `ssh-keygen -t ed25519 -f /root/hopover_key -N ''`, then add `/root/hopover_key.pub` to
+`/root/.ssh/authorized_keys` **on OLD** (temporary; step 13 removes it).
+
+Run the command the page showed (fill in any `REPLACE_...` it could not know):
 
 ```bash
 ./hopover generate --report report.json --selection hopover-selection.json \
@@ -61,62 +105,122 @@ to `/root/.ssh/authorized_keys` on OLD (temporary).
   --out migrate.sh
 ```
 
-Read the MANUAL lines it prints. Copy `migrate.sh` to NEW (never commit or share it widely: it
-names your hosts and paths, although it holds no secrets).
+Read the MANUAL lines it prints. Copy `migrate.sh` to NEW (`/root/`). It names your hosts and
+paths but holds no secrets.
 
-## 4. Prepare and first copy (on NEW)
+## 4. Prepare (on NEW)
 
 ```bash
 sudo ./migrate.sh prepare
-sudo ./migrate.sh copy
 ```
 
-**Expected:** every step ends `done`; OLD is untouched and its apps still run. Try the resume
-path on purpose: run `sudo ./migrate.sh copy` again and see every step `skip`.
+**Expected:** every step ends `done`; OLD is untouched and its apps still run.
 
-Break something once to test resume: stop sshd on OLD for a minute during `copy` (or press
-Ctrl-C), see the `FAILED at step` message, fix it, re-run the same command.
+## 5. Interrupted first copy (on NEW) — Ctrl-C, then resume
 
-## 5. Cutover (on NEW)
-
-Optional: in a second terminal on NEW run `sudo ./hopover watch` and tunnel
-`ssh -L 8585:127.0.0.1:8585 root@NEW` to see live progress and OLD's containers stop.
-
+Do **not** run `copy` yet. The helper runs it for you, sends Ctrl-C two seconds into the copy,
+checks what that left behind, then runs the same command again:
 
 ```bash
-sudo ./migrate.sh cutover
+sudo ./rehearsal/interrupt-test.sh --this-is-a-rehearsal ./migrate.sh copy copy-first INT 2
 ```
 
-Type `yes` at both prompts. **Expected:** jobs disabled, containers stopped (web, worker, then db),
-dump saved, final copy, services started in order, `verification passed`.
+**Expected:** `interrupt test: ALL PASS`. In particular: `copy-first` is *not* recorded as done,
+the script printed `INTERRUPTED at step 'copy-first'`, `events.log` shows it as failed, and the
+resumed run finished and skipped what was done. If it says the step finished before it could be
+interrupted, give it a bigger file (`REHEARSAL_BIG_MB=1000` at seed time) or `SECONDS=1`.
 
-## 6. Check both sides
+Also run `sudo ./migrate.sh copy` once more by hand: every step prints `skip`.
+
+Optional live view while any later step runs: `sudo ./hopover watch` on NEW, tunnel
+`ssh -L 8585:127.0.0.1:8585 root@NEW`.
+
+## 6. Before cutover (on OLD)
+
+```bash
+sudo ./rehearsal/snapshot-old.sh > snapshot.env
+```
+
+It records the heartbeat counts and adds a 200 MiB file that the first copy did not see (so the
+final sync has real work). Copy `snapshot.env` to NEW.
+
+## 7. Cutover, killed in the middle, then resumed (on NEW)
+
+The **final sync** happens while OLD's apps and database are already stopped, which is the
+worst moment to lose a connection. The helper sends `KILL` (no chance to clean up) one second
+in, then resumes with the same command:
+
+```bash
+sudo ./rehearsal/interrupt-test.sh --this-is-a-rehearsal ./migrate.sh cutover cut-final-sync KILL 1
+```
+
+**Expected:** `ALL PASS`: `cut-final-sync` not recorded as done, a stale `run.pid` left (normal
+after KILL) and ignored by the resumed run, and the resumed cutover finishes through
+`verification passed`.
+
+## 8. Check both sides (after cutover)
 
 On OLD: `sudo ./rehearsal/check-old.sh > old-counts.env`. Copy `old-counts.env` to NEW.
 
 On NEW:
 
 ```bash
-sudo ./rehearsal/check-new.sh rehearsal-expected.env old-counts.env rehearsal-canaries.txt \
-  report.json hopover-selection.json migrate.sh
+sudo ./rehearsal/check-new.sh rehearsal-expected.env old-counts.env snapshot.env \
+  rehearsal-canaries.txt report.json hopover-selection.json migrate.sh
 ```
 
-Every line must be `PASS`. In particular: nothing was removed on OLD, the cron line is only
-commented out, the SQLite and PostgreSQL rows written right up to the stop are present on NEW, the
-locally built image is the exact one, NPM is the same version, port 81 is localhost only, and no
-secret value appears in anything Hopover wrote.
+**Every line must be `PASS`.** In particular: nothing was removed on OLD; the cron line is only
+commented out, the timer is disabled and the `cron.daily` script lost its execute bit (all
+three reversible); PostgreSQL `items` has exactly 20 000 rows with identical content; SQLite
+`items` the same; both heartbeat tables have every row that existed before cutover; the 300 MiB
+and 200 MiB files match their sha256; the locally built image is the exact one; NPM is the
+same version; port 81 is localhost only; no secret value appears in anything Hopover wrote.
 
-## 7. Rollback test (on NEW), then redo
+## 9. Rollback (on NEW, then check both sides)
 
 ```bash
-sudo ./migrate.sh rollback-old
+sudo ./migrate.sh rollback-old          # type yes
 ```
 
-On OLD: the containers run again and the cron line is back (`cat /etc/cron.d/rehearsal-backup`).
-Then run `sudo ./migrate.sh cutover` again (new data written in between is copied again) and
-re-run both checks.
+It stops the copies on NEW first, then restarts OLD's containers and restores the jobs.
 
-## 8. Config review (on NEW; skip if you did not create the NPM host)
+On OLD: `sudo ./rehearsal/check-old.sh --after-rollback rehearsal-expected.env`
+On NEW: `sudo ./rehearsal/check-new.sh --after-rollback rehearsal-expected.env`
+
+**Expected:** all `PASS`. On OLD: the four containers run again, `/etc/cron.d/rehearsal-backup` is
+**byte-identical** to the seeded file, the timer is enabled and active, the `cron.daily` script is
+executable again, and the fixed data sets are unchanged. On NEW: the copies are stopped (never
+two live copies), the data is kept, and the cutover and start steps are cleared so a second
+cutover redoes them.
+
+## 10. Cutover again, with an interrupted restore (on NEW)
+
+OLD kept writing heartbeats while it was back, so there is new data to bring over. On OLD:
+`sudo ./rehearsal/snapshot-old.sh > snapshot2.env` (copy to NEW). Then on NEW, interrupt the
+PostgreSQL **restore** with Ctrl-C and resume:
+
+```bash
+sudo ./rehearsal/interrupt-test.sh --this-is-a-rehearsal ./migrate.sh cutover start-restore-pg1 INT 1
+```
+
+**Expected:** `ALL PASS`. The restore starts from a clean database each time, so the interrupted
+attempt leaves nothing behind that the resumed one could double. (If the restore finishes before
+the signal, try `SECONDS=0`, and say so in the results.)
+
+Then repeat the checks of step 8, with the new files:
+
+```bash
+# on OLD
+sudo ./rehearsal/check-old.sh > old-counts.env        # copy to NEW
+# on NEW
+sudo ./rehearsal/check-new.sh rehearsal-expected.env old-counts.env snapshot2.env \
+  rehearsal-canaries.txt report.json hopover-selection.json migrate.sh
+```
+
+**Every line must be `PASS`.** The exact-count checks are the point: a restore into a database
+that still held the first restore would show 40 000 rows instead of 20 000.
+
+## 11. Config review (on NEW; skip if you did not create the NPM host)
 
 Pretend NEW has a new IP and a new domain:
 
@@ -128,35 +232,60 @@ printf 'admin@example.test\nTHE_PASSWORD_YOU_CHOSE\n' > /root/npm-login; chmod 6
 ./hopover review undo  --plan hopover-changes.json
 ```
 
-**Expected:** the proxy host's forward target `OLD_IP` is proposed as `NEW_IP`; the `.env` lines with
-secrets are MANUAL. Open NPM and confirm the change really happened (this is the one place where
-Hopover talks to a real Nginx Proxy Manager API: report any field or HTTP error verbatim).
-Then `undo` and confirm it is back.
+**Expected:** the proxy host's forward target `OLD_IP` is proposed as `NEW_IP`; the `.env` lines
+with secrets are MANUAL. Open NPM and confirm the change really happened. This is the one place
+Hopover talks to a real Nginx Proxy Manager API: report any field or HTTP error verbatim. Then
+`undo` and confirm it is back.
 
-## 9. Enable jobs (on NEW)
+## 12. Enable jobs (on NEW)
 
 ```bash
 sudo ./migrate.sh enable-jobs
 sudo /usr/local/bin/rehearsal-backup.sh && ls -l /srv/backups
-sudo ./rehearsal/check-new.sh ...    # same arguments; the cron line now reports as installed
+sudo ./rehearsal/check-new.sh rehearsal-expected.env old-counts.env snapshot2.env rehearsal-canaries.txt ...   # the cron line now reports as installed
 ```
 
-## 10. Remove access and destroy
+## 13. Collect evidence, remove access, destroy
 
-1. Delete the temporary key from OLD's `/root/.ssh/authorized_keys`, and `/root/hopover_key*` on NEW.
-2. Destroy both VPSs at the provider. The rehearsal servers hold nothing real.
+```bash
+sudo ./rehearsal/evidence.sh rehearsal-canaries.txt > evidence-new.txt     # on NEW
+sudo ./rehearsal/evidence.sh rehearsal-canaries.txt > evidence-old.txt     # on OLD
+```
+
+It refuses to print anything if a canary secret appears in it (which would itself be a finding).
+It leaves out the state directory's `logs/` and `dumps/`, which can hold data fragments.
+
+Then delete the temporary key from OLD's `/root/.ssh/authorized_keys` and `/root/hopover_key*`
+on NEW, and **destroy both VPSs** at the provider.
 
 ## Results
 
 | Step | Pass? | Notes (exact message, time it took) |
 |---|---|---|
-| 2 scan: flags legacy-redis, no Canary in report | | |
-| 4 prepare + copy; resume skips done steps | | |
-| 5 cutover completes, verification passed | | |
-| 6 check-old / check-new all PASS | | |
-| 7 rollback-old restores OLD; cutover again works | | |
-| 8 review plan/apply/undo against real NPM | | |
-| 9 enable-jobs; backup runs | | |
+| 2 scan: flags legacy-redis; no Canary in report; blocked save works; Scan again keeps ticks | | |
+| 4 prepare | | |
+| 5 interrupted copy (Ctrl-C) resumes | | |
+| 7 cutover killed at `cut-final-sync` resumes | | |
+| 8 check-old / check-new all PASS | | |
+| 9 rollback: check-old and check-new `--after-rollback` PASS | | |
+| 10 second cutover with interrupted restore resumes; exact counts PASS (nothing doubled) | | |
+| 11 review plan/apply/undo against real NPM | | |
+| 12 enable-jobs; backup runs | | |
+| Evidence collected, nothing refused | | |
 
-Send me the failing step's output (`/var/log/hopover-migrate.log` holds no secret values; the
-`/var/lib/hopover/logs/` files may contain data fragments, so look before you share them).
+Send me `evidence-new.txt`, `evidence-old.txt` and the output of every check that had a `FAIL`
+line. `/var/lib/hopover/logs/` files may contain data fragments: look before you share.
+
+## Repeat after milestone 4
+
+Milestone 4 adds the review, progress and finish screens, the cutover approval in the UI
+(second confirmation, tied to the run, single use, terminal approval kept), the downtime
+figure (measured from stopping the first old app until the new apps pass their health checks),
+the opt-in DNS check, and "Edit first". After it lands, run this whole runbook again on **fresh**
+servers and add to it:
+
+- Approve the cutover from the page, and again from the terminal.
+- Try to reuse an approval for a second run: it must be refused.
+- The downtime figure appears only when verification passed, and not when you make it fail.
+- The DNS check does nothing until you switch it on.
+- "Edit first" refuses lines with secrets and invalid YAML.

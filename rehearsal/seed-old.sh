@@ -9,6 +9,12 @@
 # to PostgreSQL and SQLite; proxy: Nginx Proxy Manager), a plain `docker run`
 # container, a cron backup job, and fake "canary" secrets. Nothing talks to an
 # external service. It refuses to run twice or without the flag.
+#
+# Besides the heartbeat rows (which keep growing while the apps run), it creates
+# FIXED data sets with known checksums, so the checks can prove nothing was lost,
+# changed or doubled: a PostgreSQL table without a primary key (a repeated restore
+# would double it), a SQLite table, and a large random file (so an interrupted
+# copy has time to be interrupted). REHEARSAL_BIG_MB sets that file's size.
 set -Eeuo pipefail
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -97,6 +103,15 @@ SH
 
 echo "<h1>Hopover rehearsal site</h1>" >/srv/rehearsal/app/site/index.html
 echo "static canary ${RAND}" >/srv/rehearsal/app/site/canary.txt
+BIG_MB="${REHEARSAL_BIG_MB:-300}"
+echo "creating a ${BIG_MB} MiB random file (REHEARSAL_BIG_MB changes this)..."
+head -c "$((BIG_MB * 1024 * 1024))" /dev/urandom >/srv/rehearsal/app/site/big.bin
+
+# Fixed SQLite data set (the worker adds its heartbeat table to the same file, in WAL mode).
+sqlite3 /srv/rehearsal/app/data/app.db "PRAGMA journal_mode=WAL;
+  CREATE TABLE items(id INTEGER PRIMARY KEY, v TEXT);
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000)
+  INSERT INTO items SELECT i, 'row-' || i || '-' || (i*i % 9973) FROM n;" >/dev/null
 
 ( cd /srv/rehearsal/app && docker compose up -d --build db )
 echo "waiting for PostgreSQL..."
@@ -107,7 +122,9 @@ done
 docker exec rehearsal-db-1 psql -U postgres -d appdb -q -c "
   CREATE TABLE beats(ts timestamptz DEFAULT now(), who text);
   CREATE TABLE canary(id serial PRIMARY KEY, note text);
-  INSERT INTO canary(note) VALUES ('${NOTE}');"
+  INSERT INTO canary(note) VALUES ('${NOTE}');
+  CREATE TABLE items(id int, v text);   -- no primary key on purpose: a doubled restore would not fail, it would double
+  INSERT INTO items SELECT g, 'row-' || g || '-' || (g*g % 9973) FROM generate_series(1,20000) g;"
 ( cd /srv/rehearsal/app && docker compose up -d --build )
 
 # ---- proxy project (Nginx Proxy Manager; admin UI on localhost only) -------------
@@ -140,10 +157,53 @@ echo '0 3 * * * root /usr/local/bin/rehearsal-backup.sh >> /var/log/rehearsal-ba
 chmod 644 /etc/cron.d/rehearsal-backup
 /usr/local/bin/rehearsal-backup.sh
 
+# A systemd timer (is disabled at cutover, must be re-enabled by rollback) and an
+# executable cron.daily script (made non-executable at cutover, must get its mode back).
+cat >/usr/local/bin/rehearsal-sync.sh <<'SH'
+#!/bin/sh
+mkdir -p /srv/backups/site-copy && rsync -a /srv/rehearsal/app/site/canary.txt /srv/backups/site-copy/
+SH
+chmod 755 /usr/local/bin/rehearsal-sync.sh
+cat >/etc/systemd/system/rehearsal-sync.service <<'UNIT'
+[Unit]
+Description=Rehearsal: copy the canary file
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rehearsal-sync.sh
+UNIT
+cat >/etc/systemd/system/rehearsal-sync.timer <<'UNIT'
+[Unit]
+Description=Rehearsal: weekly copy
+[Timer]
+OnCalendar=Sun 02:30
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now rehearsal-sync.timer >/dev/null 2>&1 || true
+cat >/etc/cron.daily/rehearsal-cleanup <<'SH'
+#!/bin/sh
+# prints what an old-dump cleanup would remove; deletes nothing
+find /srv/backups -name '*.sql.gz' -mtime +30 -print
+SH
+chmod 755 /etc/cron.daily/rehearsal-cleanup
+
+# What the old server's jobs must look like again after a rollback.
+mkdir -p /root/rehearsal-originals && chmod 700 /root/rehearsal-originals
+cp -p /etc/cron.d/rehearsal-backup /root/rehearsal-originals/cron-rehearsal-backup
+
 # ---- what the checks need to know ------------------------------------------------------
 cat >/root/rehearsal-expected.env <<EXP
 CANARY_NOTE='${NOTE}'
 SITE_SHA256='$(sha256sum /srv/rehearsal/app/site/canary.txt | cut -d' ' -f1)'
+BIG_SHA256='$(sha256sum /srv/rehearsal/app/site/big.bin | cut -d' ' -f1)'
+PG_ITEMS_COUNT='20000'
+PG_ITEMS_SHA256='$(docker exec rehearsal-db-1 psql -U postgres -d appdb -tAc "select id||','||v from items order by id" | sha256sum | cut -d' ' -f1)'
+SQLITE_ITEMS_COUNT='20000'
+SQLITE_ITEMS_SHA256='$(sqlite3 -readonly /srv/rehearsal/app/data/app.db "select id||','||v from items order by id" | sha256sum | cut -d' ' -f1)'
+CRON_SHA256='$(sha256sum /etc/cron.d/rehearsal-backup | cut -d' ' -f1)'
+CLEANUP_MODE='755'
 EXP
 printf '%s\n%s\n%s\n' "${DBPW}" "${TOKEN}" "${NOTE}" >/root/rehearsal-canaries.txt
 chmod 600 /root/rehearsal-expected.env /root/rehearsal-canaries.txt
@@ -159,4 +219,6 @@ Next (see RUNBOOK.md):
      admin user, and add one proxy host (rehearsal.example.test -> THIS_SERVER_IP:8081).
   2. Copy /root/rehearsal-expected.env and /root/rehearsal-canaries.txt to your own computer.
   3. Build hopover and run the scan here.
+  Fixed data: 20000 PostgreSQL rows (no primary key), 20000 SQLite rows, a ${BIG_MB} MiB file,
+  one cron line, one systemd timer and one cron.daily script (the three kinds of job).
 MSG

@@ -193,7 +193,7 @@ new server, add its public half to the old server's `authorized_keys`, copy
 | `prepare` | OS, arch, disk, port and SSH checks; installs rsync and Docker; creates external networks; pulls exact images by digest (locally built images are copied with `docker save`/`load`) | untouched |
 | `copy` | first rsync of project folders, bind mounts and named volumes; job definitions saved, not installed | read-only |
 | `cutover` | asks to confirm; disables the selected jobs, stops the selected containers (dependents first), `pg_dumpall`, final rsync, restores PostgreSQL, starts services in dependency order, verifies | stops containers and disables jobs only |
-| `rollback-old` | restarts what cutover stopped and restores the jobs | undoes the above |
+| `rollback-old` | stops the copies started on the new server, restarts what cutover stopped on the old one, restores the jobs exactly as saved, and clears the cutover steps so a second cutover starts afresh | undoes the above |
 | `enable-jobs` | installs the saved cron jobs and timers here, after you tested | untouched |
 | `start`, `verify`, `status`, `reset-step ID` | re-run parts, list finished steps | |
 
@@ -245,12 +245,14 @@ wrapper. It is not yet on the new design or login.
 ## Rehearsal
 
 [`rehearsal/`](rehearsal/RUNBOOK.md) is a kit for proving the whole flow on two
-disposable VPSs before touching a real one. `seed-old.sh` builds a realistic old
-server (Compose apps with PostgreSQL and a live-writing SQLite worker, a locally
-built image, Nginx Proxy Manager, a `docker run` container, a cron backup, fake
-canary secrets); `check-old.sh` and `check-new.sh` verify the result; the runbook
-has expected output, a rollback test and a results table. `seed-old.sh` refuses to
-run without `--i-am-on-a-throwaway-server`.
+disposable VPSs before touching a real one, including the parts that go wrong:
+
+- `seed-old.sh` builds a realistic old server: Compose apps with PostgreSQL (20 000 fixed rows, no primary key) and a live-writing SQLite worker, a locally built image, Nginx Proxy Manager, a `docker run` container, all three kinds of job (cron line, systemd timer, `cron.daily` script), a 300 MiB file, and fake canary secrets. It refuses to run without `--i-am-on-a-throwaway-server`.
+- `interrupt-test.sh` stops a migration step with Ctrl-C or a hard kill, checks what that left behind, resumes with the same command and checks it finishes.
+- `check-old.sh` and `check-new.sh` verify the result by exact count and sha256, after cutover, after **rollback** (the old server must be byte-for-byte as seeded) and after a **second cutover** (nothing doubled).
+- `evidence.sh` collects diagnostics and refuses to print anything if a canary secret appears.
+
+The runbook has the step-by-step, expected output and a results table. It has not been run on real servers yet.
 
 ## Roadmap
 

@@ -348,6 +348,11 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 		p("  %s up -d --no-deps %s >>\"$STATE/logs/docker.log\" 2>&1", pr.fn(), q(pg.Service))
 		p("  local c; c=$(%s ps -q %s | head -n1); [ -n \"$c\" ] || die 'database container did not start'", pr.fn(), q(pg.Service))
 		p("  pg_wait \"$c\"")
+		p("  # Start from a clean cluster so a repeated restore cannot double the rows of tables without a primary key.")
+		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' >>\"$STATE/logs/pg-restore%d.out\" 2>&1 <<'HOPOVER_SQL' || true", i+1)
+		p("select pg_terminate_backend(pid) from pg_stat_activity where datname is not null and datname <> 'postgres' and pid <> pg_backend_pid();")
+		p("select format('drop database if exists %%I', datname) from pg_database where not datistemplate and datname <> 'postgres' \\gexec")
+		p("HOPOVER_SQL")
 		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' <\"$STATE/dumps/pg%d.sql\" >\"$STATE/logs/pg-restore%d.out\" 2>\"$STATE/logs/pg-restore%d.err\" || true", i+1, i+1, i+1)
 		p("  if grep -E '^psql:.*ERROR' \"$STATE/logs/pg-restore%d.err\" | grep -vqE 'already exists|cannot be dropped|current user cannot be dropped'; then die \"restore reported errors: see $STATE/logs/pg-restore%d.err (it may contain data fragments; do not share it)\"; fi", i+1, i+1)
 		p("}")
@@ -452,13 +457,18 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 
 	p("rollback_old() {")
 	p("  setup_ssh; pin_host_key")
-	p("  confirm \"ROLLBACK: restart the containers and re-enable the jobs that were stopped on $OLD_HOST.\"")
+	p("  confirm \"ROLLBACK: stops the copies started on THIS server, then restarts the containers and re-enables the jobs that were stopped on $OLD_HOST. Data on this server is kept.\"")
+	p("  # Never two live copies: the new ones stop first (docker stop only; nothing is removed).")
+	for i := len(g.projs) - 1; i >= 0; i-- {
+		p("  %s stop >>\"$STATE/logs/docker.log\" 2>&1 || warn %s", g.projs[i].fn(), q("could not stop "+g.projs[i].p.Name+" on this server"))
+	}
 	p("  if [ -f \"$STATE/stopped-containers\" ]; then tac \"$STATE/stopped-containers\" | while IFS= read -r c; do old_root \"docker start '$c'\" || warn \"could not start $c\"; done; fi")
 	for i, j := range jobs.disable {
 		p("  %s", j.restoreCmd(i))
 	}
-	p("  rm -f \"$STATE/done/cut-\"*")
-	p("  log 'old server restored. Remember to point nothing at the new server yet.'")
+	p("  # Forget the cutover and start steps so a second cutover dumps, copies and restores afresh.")
+	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\"")
+	p("  log 'old server restored and the copies here are stopped. Nothing points at this server yet.'")
 	p("}")
 	p("")
 

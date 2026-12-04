@@ -61,6 +61,8 @@ exec /usr/bin/%s "$@"
 	}
 	w("rsync", fakeCommon+`
 if [ -n "${FAIL_RSYNC_ONCE:-}" ] && [ ! -e "$FAIL_RSYNC_ONCE" ]; then : >"$FAIL_RSYNC_ONCE"; echo boom >&2; exit 12; fi
+# HARNESS_BLOCK_ON=<text in the command>: the first matching rsync announces itself and hangs until signalled.
+if [ -n "${HARNESS_BLOCK_ON:-}" ] && [ ! -e "$HARNESS_DIR/blocked" ]; then case "$*" in *"$HARNESS_BLOCK_ON"*) : >"$HARNESS_DIR/blocked"; exec sleep 60;; esac; fi
 exit 0
 `)
 	w("ssh", fakeCommon+`
@@ -70,9 +72,13 @@ case "$cmd" in
   *"docker save"*) printf 'IMAGEDATA';;
   *"test -d"*) case "$cmd" in *.db*|*.sqlite3*|*backup-db.sh*|*cleanup-tmp.sh*|*site-snapshot*) exit 1;; esac;;
   *"test -e"*) case "$cmd" in *-wal*|*-shm*) exit 1;; esac;;
-  *"stat -c"*) echo 755;;
+  *"stat -c"*) cat "$HARNESS_DIR/mode.state" 2>/dev/null || echo 755;;
+  *"chmod a-x"*) echo 644 >"$HARNESS_DIR/mode.state";;
+  *"chmod 755"*|*'chmod "'*) echo 755 >"$HARNESS_DIR/mode.state";;
+  *"systemctl disable"*) echo disabled >"$HARNESS_DIR/timer.state";;
+  *"systemctl enable"*) echo enabled >"$HARNESS_DIR/timer.state";;
   *"cat '/"*) echo '0 3 * * * root /usr/local/bin/backup-db.sh >> /var/log/backup-db.log 2>&1';;
-  *"is-enabled"*) echo enabled;;
+  *"is-enabled"*) cat "$HARNESS_DIR/timer.state" 2>/dev/null || echo enabled;;
 esac
 exit 0
 `)
@@ -99,7 +105,7 @@ func (h *harness) script(res *Result) {
 func (h *harness) run(stdin string, args ...string) (string, error) {
 	cmd := exec.Command("bash", append([]string{h.sh}, args...)...)
 	cmd.Env = []string{"PATH=" + h.bin + ":/usr/bin:/bin", "HOPOVER_STATE=" + h.state, "HOPOVER_LOG=" + filepath.Join(h.dir, "hopover.log"),
-		"HARNESS_CALLS=" + h.calls, "HARNESS_DIR=" + h.dir, "FAIL_RSYNC_ONCE=" + os.Getenv("HARNESS_FAIL"), "HOME=" + h.dir}
+		"HARNESS_CALLS=" + h.calls, "HARNESS_DIR=" + h.dir, "FAIL_RSYNC_ONCE=" + os.Getenv("HARNESS_FAIL"), "HARNESS_BLOCK_ON=" + os.Getenv("HARNESS_BLOCK_ON"), "HOME=" + h.dir}
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
