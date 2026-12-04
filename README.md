@@ -3,7 +3,7 @@
 Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
 (in later milestones) generates a resumable migration script.
 
-**Status: milestones 1 to 3.** `hopover scan` is read-only: it prints a summary
+**Status: milestones 1 to 4.** `hopover scan` is read-only: it prints a summary
 and writes a JSON report. `hopover select` serves a localhost-only page where
 you choose what to move and see warnings. `hopover generate` writes a resumable
 migration script that you run on the NEW server. The three commands above
@@ -88,6 +88,38 @@ SSH host key, holds no secret values, and never enables scheduled jobs on the
 new server by itself. Anything it will not do (Portainer stacks, `docker run`
 containers, host PostgreSQL, a stopped database's raw files) is listed as
 MANUAL when you generate and again at the end of a run.
+
+## Reviewing IP and domain changes (milestone 4)
+
+Run on the NEW server after `copy`/`cutover`, once the files are in place:
+
+```bash
+./hopover review plan --report report.json --selection hopover-selection.json \
+  --new-ipv4 NEW_IPV4 [--new-ipv6 NEW_IPV6] [--domain old.example=new.example] \
+  [--npm-url http://127.0.0.1:81 --npm-credentials-file /root/npm-login]
+./hopover review apply --plan hopover-changes.json     # asks about every change
+./hopover review undo  --plan hopover-changes.json
+```
+
+`plan` is read-only. It looks for the old server's public IPs (from the report,
+plus `--old-ip`) and any `--domain` pairs in text files of the selected
+projects and, through the admin API, in Nginx Proxy Manager proxy hosts,
+redirection hosts and streams. The IP changes on every migration, so
+`--new-ipv4` is required; domain changes are optional. It prints a
+before/after for every hit and the DNS records you need to set (Hopover never
+changes DNS).
+
+`apply` shows each change again and changes it only if you answer yes (or list
+its id in `--approve`; it refuses to run unattended without that). Before
+writing it re-checks that the line or NPM field still equals the "before"; if
+not, nothing is written. Files are backed up once as `name.hopover-bak` and
+replaced atomically with the same mode and owner; NPM fields are patched and
+re-read. Lines that hold a secret, and domain changes on NPM hosts that have a
+certificate, are shown as MANUAL and never applied.
+
+The NPM login is read from a mode-600 file (email on line 1, password on
+line 2) or `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never from the command
+line. The API URL must be loopback; the token stays in memory.
 
 ## What it reports
 

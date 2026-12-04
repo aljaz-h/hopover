@@ -29,6 +29,7 @@ Usage:
   hopover scan [flags]    read-only scan of this server; prints a summary and writes a JSON report
   hopover select [flags]  choose what to move in a browser page on localhost; writes a selection file
   hopover generate [flags] write the migration script (runs on the NEW server) from a report and selection
+  hopover review plan|apply|undo   find old IPs/domains in the copied config on the new server and change them only after you approve
   hopover allowlist       print every command the scan is allowed to run
   hopover version
 
@@ -54,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return selectCmd(args[1:], stdout, stderr)
 	case "generate":
 		return generateCmd(args[1:], stdout, stderr)
+	case "review":
+		return reviewCmd(args[1:], os.Stdin, stdout, stderr)
 	case "allowlist":
 		for _, l := range host.Allowed() {
 			fmt.Fprintln(stdout, l)

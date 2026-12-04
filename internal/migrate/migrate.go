@@ -73,6 +73,9 @@ func okPath(p string) bool {
 var denyExact = map[string]bool{"/etc": true, "/usr": true, "/var": true, "/home": true, "/root": true, "/opt": true, "/srv": true, "/lib": true, "/bin": true, "/sbin": true, "/boot": true}
 var denyPrefix = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/var/run", "/var/lib/docker", "/usr/bin", "/usr/sbin", "/usr/lib", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssh", "/etc/shadow", "/etc/passwd"}
 
+// Copyable reports whether Hopover would ever copy p (not a system path).
+func Copyable(p string) bool { return copyable(p) }
+
 func copyable(p string) bool {
 	if !okPath(p) || denyExact[p] {
 		return false
