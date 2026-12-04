@@ -99,6 +99,8 @@ type proj struct {
 
 func (pr proj) fn() string { return "dc_p" + strconv.Itoa(pr.n) }
 
+type stepDef struct{ phase, id, desc string }
+
 type gen struct {
 	o      Options
 	r      *report.Report
@@ -163,6 +165,12 @@ func validHost(h string) bool {
 func (g *gen) render(res selection.Result) (*Result, error) {
 	var w strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&w, f+"\n", a...) }
+	var steps []stepDef
+	// rs emits one run_step line and records it for the progress manifest.
+	rs := func(phase, id, desc, fn string) {
+		steps = append(steps, stepDef{phase, id, desc})
+		p("  run_step %s %s %s", id, q(desc), fn)
+	}
 
 	g.pickProjects()
 	pgs := g.pickPostgres()
@@ -393,40 +401,41 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 
 	// ---- phases ----
 	p("phase_prepare() {")
-	p("  run_step preflight 'checks on this server and the old one' step_preflight")
-	p("  run_step packages 'install rsync, ssh client, Docker' step_packages")
-	p("  run_step networks 'create external networks' step_networks")
-	p("  run_step images 'pull or copy the exact images' step_images")
+	rs("prepare", "preflight", "checks on this server and the old one", "step_preflight")
+	rs("prepare", "packages", "install rsync, ssh client, Docker", "step_packages")
+	rs("prepare", "networks", "create external networks", "step_networks")
+	rs("prepare", "images", "pull or copy the exact images", "step_images")
 	p("}")
 	p("phase_copy() {")
 	p("  setup_ssh; pin_host_key")
-	p("  run_step copy-first 'first copy of project folders and bind mounts (apps keep running)' step_copy_first")
-	p("  run_step volumes 'first copy of named volumes' step_volumes")
-	p("  run_step jobs-pending 'save job definitions (not enabled)' step_jobs_pending")
+	rs("copy", "copy-first", "first copy of project folders and bind mounts (apps keep running)", "step_copy_first")
+	rs("copy", "volumes", "first copy of named volumes", "step_volumes")
+	rs("copy", "jobs-pending", "save job definitions (not enabled)", "step_jobs_pending")
 	p("}")
 	p("phase_cutover() {")
 	p("  setup_ssh; pin_host_key")
 	p("  confirm \"CUTOVER: this stops the selected containers and disables the selected jobs on $OLD_HOST. Nothing is deleted there; rollback-old undoes it.\"")
-	p("  run_step cut-disable-jobs 'disable selected jobs on the old server' step_cut_disable_jobs")
-	p("  run_step cut-stop-apps 'stop selected app containers on the old server' step_cut_stop_apps")
+	rs("cutover", "cut-disable-jobs", "disable selected jobs on the old server", "step_cut_disable_jobs")
+	rs("cutover", "cut-stop-apps", "stop selected app containers on the old server", "step_cut_stop_apps")
 	for i := range pgs {
-		p("  run_step cut-dump-pg%d 'dump PostgreSQL %d' step_cut_dump_pg%d", i+1, i+1, i+1)
+		rs("cutover", fmt.Sprintf("cut-dump-pg%d", i+1), fmt.Sprintf("dump PostgreSQL %d", i+1), fmt.Sprintf("step_cut_dump_pg%d", i+1))
 	}
-	p("  run_step cut-stop-db 'stop database containers on the old server' step_cut_stop_db")
-	p("  run_step cut-final-sync 'final copy while everything is stopped' step_cut_final_sync")
+	rs("cutover", "cut-stop-db", "stop database containers on the old server", "step_cut_stop_db")
+	rs("cutover", "cut-final-sync", "final copy while everything is stopped", "step_cut_final_sync")
 	p("  phase_start")
 	p("}")
 	p("phase_start() {")
 	p("  confirm 'START: copies run here now. Until DNS moves they can talk to live external services (mail, webhooks, payment APIs). Continue?'")
 	for i := range pgs {
-		p("  run_step start-restore-pg%d 'restore PostgreSQL %d' step_start_restore_pg%d", i+1, i+1, i+1)
+		rs("start", fmt.Sprintf("start-restore-pg%d", i+1), fmt.Sprintf("restore PostgreSQL %d", i+1), fmt.Sprintf("step_start_restore_pg%d", i+1))
 	}
 	for _, pr := range g.projs {
-		p("  run_step start-p%d %s step_start_p%d", pr.n, q("start "+pr.p.Name+" in dependency order"), pr.n)
+		rs("start", fmt.Sprintf("start-p%d", pr.n), "start "+pr.p.Name+" in dependency order", fmt.Sprintf("step_start_p%d", pr.n))
 	}
 	p("  phase_verify")
 	p("}")
-	p("phase_verify() { CURRENT_STEP=verify; step_verify; CURRENT_STEP=''; run_step verified 'verification' true; checklist; }")
+	p("phase_verify() { CURRENT_STEP=verify; event start verify; step_verify; event done verify; CURRENT_STEP=''; checklist; }")
+	steps = append(steps, stepDef{"verify", "verify", "verification of the new server"})
 	p("")
 
 	p("enable_jobs() {")
@@ -466,6 +475,14 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("}")
 	p("")
 
+	p("steps_manifest() {")
+	p("  cat <<'MANIFEST'")
+	for _, st := range steps {
+		p("%s\t%s\t%s", st.id, st.phase, safeComment(st.desc))
+	}
+	p("MANIFEST")
+	p("}")
+	p("")
 	p(`usage() {
   cat <<'USAGE'
 Usage: SCRIPT COMMAND [--yes]
@@ -488,7 +505,7 @@ main() {
     status) init_state; status_cmd; return;;
     ""|-h|--help|help) usage; return;;
   esac
-  require_root; init_state
+  require_root; init_state; acquire_run
   case "$cmd" in
     prepare) phase_prepare;;
     copy) phase_copy;;

@@ -1,0 +1,331 @@
+// Package watch serves a read-only, localhost-only page that shows the live
+// progress of a generated migration script and the state of the paired old
+// server. It reads the script's state directory and may run exactly one fixed,
+// read-only command on the old server through the script's pinned SSH wrapper.
+// It has no way to start, stop or change anything.
+package watch
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/aljaz-h/hopover/internal/redact"
+	"github.com/aljaz-h/hopover/internal/ui"
+)
+
+//go:embed index.html
+var page string
+
+type Step struct {
+	ID       string `json:"id"`
+	Phase    string `json:"phase"`
+	Desc     string `json:"desc"`
+	Status   string `json:"status"` // pending | running | done | skipped | failed | interrupted
+	Started  string `json:"started,omitempty"`
+	Finished string `json:"finished,omitempty"`
+	Note     string `json:"note,omitempty"`
+	Detail   string `json:"detail,omitempty"` // failure reason
+}
+
+type Transfer struct {
+	Bytes   string `json:"bytes"`
+	Percent int    `json:"percent"`
+	Rate    string `json:"rate"`
+	ETA     string `json:"eta"`
+}
+
+type Container struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+type OldServer struct {
+	Checked    string      `json:"checked_at,omitempty"`
+	Reachable  bool        `json:"reachable"`
+	Error      string      `json:"error,omitempty"`
+	Containers []Container `json:"containers"`
+}
+
+type Progress struct {
+	Now      string    `json:"now"`
+	Running  bool      `json:"running"`
+	Steps    []Step    `json:"steps"`
+	Done     int       `json:"done"`
+	Total    int       `json:"total"`
+	Transfer *Transfer `json:"transfer,omitempty"`
+	Log      []string  `json:"log"`
+	Old      OldServer `json:"old"`
+}
+
+// Server reads one state directory.
+type Server struct {
+	state string
+
+	mu      sync.Mutex
+	oldAt   time.Time
+	oldInfo OldServer
+}
+
+func New(state string) (*Server, error) {
+	fi, err := os.Stat(state)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, os.ErrInvalid
+	}
+	return &Server{state: state}, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" || !readOnly(w, r) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, page)
+	})
+	mux.HandleFunc("/api/progress", func(w http.ResponseWriter, r *http.Request) {
+		if !readOnly(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(s.Progress())
+	})
+	return ui.Guard(mux)
+}
+
+func readOnly(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "read-only", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+// tail reads at most max bytes from the end of a regular file without
+// following symlinks.
+func tail(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	off := fi.Size() - max
+	if off < 0 {
+		off = 0
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(f, max))
+}
+
+var reProgress = regexp.MustCompile(`([0-9][0-9,]*)\s+([0-9]{1,3})%\s+([0-9.]+[kKMGT]?B/s)\s+([0-9]+:[0-9]{2}:[0-9]{2})`)
+
+func clean(s string, n int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
+		}
+	}
+	out := redact.Text(b.String())
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+// Progress builds the current picture from the state directory.
+func (s *Server) Progress() Progress {
+	p := Progress{Now: time.Now().UTC().Format(time.RFC3339), Steps: []Step{}, Log: []string{}}
+	p.Running = s.running()
+
+	idx := map[string]int{}
+	if b, err := tail(filepath.Join(s.state, "steps.tsv"), 256<<10); err == nil {
+		sc := bufio.NewScanner(strings.NewReader(string(b)))
+		for sc.Scan() {
+			f := strings.SplitN(sc.Text(), "\t", 3)
+			if len(f) == 3 && f[0] != "" {
+				idx[f[0]] = len(p.Steps)
+				p.Steps = append(p.Steps, Step{ID: clean(f[0], 60), Phase: clean(f[1], 20), Desc: clean(f[2], 200), Status: "pending"})
+			}
+		}
+	}
+	if b, err := tail(filepath.Join(s.state, "events.log"), 1<<20); err == nil {
+		sc := bufio.NewScanner(strings.NewReader(string(b)))
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		for sc.Scan() {
+			f := strings.SplitN(sc.Text(), "\t", 4)
+			if len(f) < 3 {
+				continue
+			}
+			i, ok := idx[f[2]]
+			if !ok {
+				continue
+			}
+			st := &p.Steps[i]
+			detail := ""
+			if len(f) == 4 {
+				detail = clean(f[3], 300)
+			}
+			switch f[1] {
+			case "start":
+				st.Status, st.Started, st.Finished, st.Note, st.Detail = "running", f[0], "", "", ""
+			case "done":
+				st.Status, st.Finished = "done", f[0]
+			case "skip":
+				if st.Status == "pending" {
+					st.Status = "skipped"
+				}
+			case "fail":
+				st.Status, st.Finished, st.Detail = "failed", f[0], detail
+			case "note":
+				st.Note = detail
+			}
+		}
+	}
+	for i := range p.Steps {
+		st := &p.Steps[i]
+		if _, err := os.Lstat(filepath.Join(s.state, "done", st.ID)); err == nil && st.Status != "running" && st.Status != "failed" {
+			if st.Status == "pending" {
+				st.Status = "skipped"
+			}
+		}
+		if st.Status == "running" && !p.Running {
+			st.Status = "interrupted"
+		}
+		if st.Status == "done" || st.Status == "skipped" {
+			p.Done++
+		}
+	}
+	p.Total = len(p.Steps)
+
+	if b, err := tail(filepath.Join(s.state, "logs", "rsync.log"), 8<<10); err == nil && p.Running {
+		txt := strings.ReplaceAll(string(b), "\r", "\n")
+		if all := reProgress.FindAllStringSubmatch(txt, -1); len(all) > 0 {
+			m := all[len(all)-1]
+			pc, _ := strconv.Atoi(m[2])
+			p.Transfer = &Transfer{Bytes: m[1], Percent: pc, Rate: m[3], ETA: m[4]}
+		}
+	}
+
+	if lp := s.logPath(); lp != "" {
+		if b, err := tail(lp, 64<<10); err == nil {
+			lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+			if len(lines) > 120 {
+				lines = lines[len(lines)-120:]
+			}
+			for _, l := range lines {
+				p.Log = append(p.Log, clean(l, 300))
+			}
+		}
+	}
+	p.Old = s.oldServer()
+	return p
+}
+
+func (s *Server) running() bool {
+	b, err := tail(filepath.Join(s.state, "run.pid"), 32)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
+type pairing struct {
+	OldSudo int    `json:"old_sudo"`
+	Log     string `json:"log"`
+}
+
+func (s *Server) pairing() pairing {
+	var p pairing
+	if b, err := tail(filepath.Join(s.state, "pairing.json"), 4096); err == nil {
+		json.Unmarshal(b, &p)
+	}
+	return p
+}
+
+func (s *Server) logPath() string {
+	lp := s.pairing().Log
+	if lp == "" || !filepath.IsAbs(lp) || filepath.Clean(lp) != lp {
+		return ""
+	}
+	return lp
+}
+
+var reName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// The only command ever run on the old server.
+const listContainers = `docker ps -a --format '{{.Names}} {{.State}}'`
+
+// oldServer asks the old server for its container states, at most every 8 s.
+func (s *Server) oldServer() OldServer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if time.Since(s.oldAt) < 8*time.Second {
+		return s.oldInfo
+	}
+	s.oldAt = time.Now()
+	info := OldServer{Checked: time.Now().UTC().Format(time.RFC3339), Containers: []Container{}}
+	wrapper := filepath.Join(s.state, "ssh-old")
+	fi, err := os.Lstat(wrapper)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
+		info.Error = "the old server is not paired yet (run prepare first)"
+		s.oldInfo = info
+		return info
+	}
+	cmdline := listContainers
+	if s.pairing().OldSudo == 1 {
+		cmdline = "sudo -n " + cmdline
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, wrapper, cmdline)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + os.Getenv("HOME"), "LC_ALL=C"}
+	out, err := cmd.Output()
+	if err != nil {
+		info.Error = "the old server did not answer"
+		s.oldInfo = info
+		return info
+	}
+	info.Reachable = true
+	sc := bufio.NewScanner(strings.NewReader(string(out[:min(len(out), 1<<20)])))
+	for sc.Scan() && len(info.Containers) < 300 {
+		f := strings.Fields(sc.Text())
+		if len(f) == 2 && reName.MatchString(f[0]) {
+			info.Containers = append(info.Containers, Container{Name: f[0], State: clean(f[1], 20)})
+		}
+	}
+	s.oldInfo = info
+	return info
+}

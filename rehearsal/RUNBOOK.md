@@ -79,6 +79,10 @@ Ctrl-C), see the `FAILED at step` message, fix it, re-run the same command.
 
 ## 5. Cutover (on NEW)
 
+Optional: in a second terminal on NEW run `sudo ./hopover watch` and tunnel
+`ssh -L 8585:127.0.0.1:8585 root@NEW` to see live progress and OLD's containers stop.
+
+
 ```bash
 sudo ./migrate.sh cutover
 ```

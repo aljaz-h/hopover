@@ -272,3 +272,50 @@ func TestHarnessRefusesNonRoot(t *testing.T) {
 		t.Fatalf("non-root must be refused:\n%s", out)
 	}
 }
+
+func TestHarnessEventsManifestAndSingleRun(t *testing.T) {
+	h := newHarness(t)
+	h.script(mk(t, load(t), goldenSel))
+	if out, err := h.run("", "prepare"); err != nil {
+		t.Fatalf("prepare: %v\n%s", err, out)
+	}
+	steps, _ := os.ReadFile(filepath.Join(h.state, "steps.tsv"))
+	for _, want := range []string{"preflight\tprepare\t", "copy-first\tcopy\t", "cut-dump-pg1\tcutover\t", "start-p1\tstart\t", "verify\tverify\t"} {
+		if !strings.Contains(string(steps), want) {
+			t.Errorf("steps.tsv lacks %q:\n%s", want, steps)
+		}
+	}
+	ev, _ := os.ReadFile(filepath.Join(h.state, "events.log"))
+	if !strings.Contains(string(ev), "\tstart\tpreflight\t") || !strings.Contains(string(ev), "\tdone\tpreflight\t") {
+		t.Errorf("events.log:\n%s", ev)
+	}
+	if _, err := os.Stat(filepath.Join(h.state, "run.pid")); err == nil {
+		t.Error("run.pid left behind")
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.state, "pairing.json")); !strings.Contains(string(b), `"old_sudo":0`) {
+		t.Errorf("pairing.json: %s", b)
+	}
+	if fi, err := os.Stat(filepath.Join(h.state, "ssh-old")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("ssh-old wrapper: %v", err)
+	}
+	// A live pid in run.pid stops a second run.
+	sl := exec.Command("sleep", "30")
+	sl.Start()
+	defer sl.Process.Kill()
+	os.WriteFile(filepath.Join(h.state, "run.pid"), []byte(fmt.Sprint(sl.Process.Pid)), 0o600)
+	if out, err := h.run("", "prepare"); err == nil || !strings.Contains(out, "another run") {
+		t.Errorf("a second concurrent run must be refused:\n%s", out)
+	}
+	// A stale pid does not.
+	os.WriteFile(filepath.Join(h.state, "run.pid"), []byte("999999"), 0o600)
+	if out, err := h.run("", "prepare"); err != nil {
+		t.Errorf("stale pid blocked a run: %v\n%s", err, out)
+	}
+	// Failures are recorded as events.
+	t.Setenv("HARNESS_FAIL", filepath.Join(h.dir, "f2"))
+	h.run("", "copy")
+	ev, _ = os.ReadFile(filepath.Join(h.state, "events.log"))
+	if !strings.Contains(string(ev), "\tfail\tcopy-first\texit 12") {
+		t.Errorf("failure event missing:\n%s", ev)
+	}
+}

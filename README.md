@@ -3,7 +3,7 @@
 Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
 (in later milestones) generates a resumable migration script.
 
-**Status: milestones 1 to 4 built; milestone 5 (rehearsal kit) ready, not yet run on real servers.** `hopover scan` is read-only: it prints a summary
+**Status: milestones 1 to 4 and 6 built; milestone 5 (rehearsal kit) ready, not yet run on real servers.** `hopover scan` is read-only: it prints a summary
 and writes a JSON report. `hopover select` serves a localhost-only page where
 you choose what to move and see warnings. `hopover generate` writes a resumable
 migration script that you run on the NEW server. The three commands above
@@ -120,6 +120,26 @@ certificate, are shown as MANUAL and never applied.
 The NPM login is read from a mode-600 file (email on line 1, password on
 line 2) or `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never from the command
 line. The API URL must be loopback; the token stays in memory.
+
+## Live progress (milestone 6)
+
+While `migrate.sh` runs on the new server, start the watcher in another terminal:
+
+```bash
+sudo ./hopover watch            # then, from your computer: ssh -L 8585:127.0.0.1:8585 root@NEW
+```
+
+`http://127.0.0.1:8585/` shows every step as pending / running / done / failed
+(with the file or folder being copied, the rsync percentage, speed and time
+left), a log tail, and the **paired old server's** container states
+(`running` / `exited`), so you can see cutover stop the old apps. It is
+read-only and localhost-only: it has no start/stop/change controls and no POST
+routes, and the only thing it ever runs on the old server is the single fixed
+command `docker ps -a` through the script's host-key-pinned SSH wrapper. It
+reads the script's state directory (`steps.tsv`, `events.log`, `run.pid`, the
+log), refuses symlinks, and scrubs log lines before showing them. The script
+itself now refuses to start a second run while one is active, so a cutover
+cannot be launched twice by mistake.
 
 ## Rehearsal between two fresh servers (milestone 5)
 

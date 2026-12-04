@@ -87,12 +87,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/state", s.state)
 	mux.HandleFunc("/api/evaluate", s.evaluate)
 	mux.HandleFunc("/api/save", s.save)
-	return s.guard(mux)
+	return Guard(mux)
 }
 
-// guard rejects requests whose Host or Origin is not local (DNS rebinding,
+// Guard rejects requests whose Host or Origin is not local (DNS rebinding,
 // cross-site requests) and sets restrictive headers.
-func (s *Server) guard(next http.Handler) http.Handler {
+func Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localHost(r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)

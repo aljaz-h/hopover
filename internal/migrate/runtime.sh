@@ -7,6 +7,8 @@ ASSUME_YES=0
 CURRENT_STEP=""
 
 umask 077
+# event KIND ID [DETAIL]: one tab-separated line in $STATE/events.log for `hopover watch`.
+event() { printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" "$(printf '%s' "${3:-}" | tr '\t\n\r' '   ' | cut -c1-300)" >>"$STATE/events.log" 2>/dev/null || true; }
 log()  { local m; m="$(date -u +%H:%M:%S) $*"; printf '%s\n' "$m"; printf '%s\n' "$m" >>"$LOG" 2>/dev/null || true; }
 warn() { log "WARNING: $*"; }
 die()  { log "ERROR: $*"; exit 1; }
@@ -15,6 +17,7 @@ on_error() {
   local code=$?
   trap - ERR
   if [ -n "$CURRENT_STEP" ]; then
+    event fail "$CURRENT_STEP" "exit $code"
     log "FAILED at step '$CURRENT_STEP' (exit $code). Nothing on the old server was deleted."
     log "Fix the cause and run the same command again: finished steps are skipped and this one is retried."
   fi
@@ -26,17 +29,32 @@ init_state() {
   mkdir -p "$STATE/done" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
   chmod 700 "$STATE" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
   : >>"$LOG"; chmod 600 "$LOG" 2>/dev/null || true
+  steps_manifest >"$STATE/steps.tsv"
+  printf '{"old_sudo":%s,"log":"%s"}\n' "$OLD_SUDO" "$LOG" >"$STATE/pairing.json"
+}
+
+# One run at a time: a second cutover started by mistake must not stop anything twice.
+acquire_run() {
+  local pid
+  if [ -f "$STATE/run.pid" ]; then
+    pid="$(cat "$STATE/run.pid" 2>/dev/null)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another run of this script is active (pid $pid)"; fi
+  fi
+  echo "$$" >"$STATE/run.pid"
+  trap 'rm -f "$STATE/run.pid"' EXIT
 }
 
 # run_step ID DESCRIPTION FUNCTION: runs once, then is skipped on re-runs.
 run_step() {
   local id="$1" desc="$2" fn="$3"
-  if [ -e "$STATE/done/$id" ]; then log "skip   $id (already done)"; return 0; fi
+  if [ -e "$STATE/done/$id" ]; then log "skip   $id (already done)"; event skip "$id"; return 0; fi
   log "start  $id: $desc"
   CURRENT_STEP="$id"
+  event start "$id" "$desc"
   "$fn"
   CURRENT_STEP=""
   date -u +%FT%TZ >"$STATE/done/$id"
+  event done "$id"
   log "done   $id"
 }
 
@@ -57,6 +75,12 @@ setup_ssh() {
     printf ' "$@"\n'
   } >"$w"
   chmod 700 "$w"
+  # Fixed-target wrapper for the read-only watcher: it only ever reaches the old server.
+  {
+    echo '#!/bin/sh'
+    printf 'exec %q %q -- "$@"\n' "$w" "$OLD_USER@$OLD_HOST"
+  } >"$STATE/ssh-old"
+  chmod 700 "$STATE/ssh-old"
 }
 
 pin_host_key() {
@@ -92,14 +116,14 @@ copy_from_old() {
     case "$x" in "$p"/*) args+=(--exclude="/${x#"$p"/}");; esac
   done
   if old_root "test -d '${p//\'/\'\\\'\'}'"; then isdir=1; fi
-  log "  rsync $p"
+  log "  rsync $p"; event note "${CURRENT_STEP:-}" "copying $p"
   if [ "$isdir" = 1 ]; then
     mkdir -p -- "$p"
     [ "${FINAL:-0}" = 1 ] && args+=(--delete)
-    rsync -aHAX --numeric-ids --partial --info=stats1 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+    rsync -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
   else
     mkdir -p -- "$(dirname -- "$p")"
-    rsync -aHAX --numeric-ids --partial --info=stats1 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p" "$p" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+    rsync -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p" "$p" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
   fi
 }
 
@@ -113,7 +137,7 @@ copy_maybe() {
 # rsync exit 24 means files vanished while copying: normal while apps run.
 rsync_rc() {
   if [ "$1" = 24 ]; then warn "some files vanished while copying $2 (normal while the apps run)"; return 0; fi
-  tail -n 5 "$STATE/logs/rsync.log" >&2
+  tr '\r' '\n' <"$STATE/logs/rsync.log" | tail -n 5 >&2
   return "$1"
 }
 
