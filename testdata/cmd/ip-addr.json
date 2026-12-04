@@ -1,0 +1,58 @@
+[
+ {
+  "ifname": "lo",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "127.0.0.1",
+    "prefixlen": 8,
+    "scope": "host"
+   }
+  ]
+ },
+ {
+  "ifname": "eth0",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "203.0.113.10",
+    "prefixlen": 24,
+    "scope": "global"
+   },
+   {
+    "family": "inet6",
+    "local": "2001:db8::10",
+    "prefixlen": 64,
+    "scope": "global"
+   },
+   {
+    "family": "inet6",
+    "local": "fe80::1",
+    "prefixlen": 64,
+    "scope": "link"
+   }
+  ]
+ },
+ {
+  "ifname": "docker0",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "172.17.0.1",
+    "prefixlen": 16,
+    "scope": "global"
+   }
+  ]
+ },
+ {
+  "ifname": "ens10",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "10.0.0.2",
+    "prefixlen": 32,
+    "scope": "global"
+   }
+  ]
+ }
+]

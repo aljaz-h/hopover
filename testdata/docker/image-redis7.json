@@ -1,0 +1,16 @@
+[
+ {
+  "Id": "sha256:34fb46c847bb9df96e5205a39d382f648a6e8dce1e014cd85b4ca6a88d88ed03",
+  "RepoTags": [
+   "redis:7",
+   "redis:7.2"
+  ],
+  "RepoDigests": [
+   "redis@sha256:ca8ce73eb21a18bacbd0a31708c4f45b9cc0f2bac070ad37a7772ce12b499707"
+  ],
+  "Created": "2026-05-01T10:00:00Z",
+  "Size": 100000000,
+  "Architecture": "amd64",
+  "Config": {}
+ }
+]

@@ -1,0 +1,4 @@
+/hopover
+/dist/
+hopover-report*.json
+*.test

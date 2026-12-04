@@ -1,0 +1,13 @@
+services:
+  cache:
+    image: redis:7
+    networks: [shared_ext]
+    volumes:
+      - data:/data
+      - ./conf:/usr/local/etc/redis
+    depends_on: []
+networks:
+  shared_ext:
+    external: true
+volumes:
+  data:

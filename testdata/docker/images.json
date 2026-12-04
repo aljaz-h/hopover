@@ -1,0 +1,98 @@
+[
+ {
+  "Id": "sha256:4b5e57f6eb2f42b9039b3d1e13929295f231749c510cbe341cd68036d9af97e2",
+  "RepoTags": [
+   "ghcr.io/example/web:1.2.3"
+  ],
+  "RepoDigests": [
+   "ghcr.io/example/web@sha256:44ec26d85422564fabd83a0bf80b6337d08c3948e7d235094e2110fd5808e1a3"
+  ],
+  "Created": "2026-10-01T10:00:00Z",
+  "Size": 123456789,
+  "Architecture": "amd64",
+  "Config": {
+   "Labels": {
+    "org.opencontainers.image.version": "1.2.3"
+   },
+   "Env": [
+    "IMAGE_BAKED_SECRET=CanaryImageEnv"
+   ]
+  }
+ },
+ {
+  "Id": "sha256:7bdc25d1694ef984782a16f6f1710c1c6bc83ba7a131b515baf532bea021d011",
+  "RepoTags": [
+   "postgres:16"
+  ],
+  "RepoDigests": [
+   "postgres@sha256:a55eabf69723fca42a1c33eb79b414873e0a3f4d15a950e5babdb65145836e15"
+  ],
+  "Created": "2026-09-01T10:00:00Z",
+  "Size": 400000000,
+  "Architecture": "amd64",
+  "Config": {}
+ },
+ {
+  "Id": "sha256:87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+  "RepoTags": [
+   "app1-worker:latest"
+  ],
+  "RepoDigests": [],
+  "Created": "2026-11-01T10:00:00Z",
+  "Size": 90000000,
+  "Architecture": "amd64",
+  "Config": {}
+ },
+ {
+  "Id": "sha256:d79677188687e7b32b43de9d2365a1ff8ae6f1a9e3d494719be542394d99f7dd",
+  "RepoTags": [
+   "jc21/nginx-proxy-manager:2.11.3"
+  ],
+  "RepoDigests": [
+   "jc21/nginx-proxy-manager@sha256:fd62195c3458853c1ea96389155529c929127db1ae7c03ac34f5f6079843ac79"
+  ],
+  "Created": "2026-08-01T10:00:00Z",
+  "Size": 500000000,
+  "Architecture": "amd64",
+  "Config": {}
+ },
+ {
+  "Id": "sha256:7f331a0764ad607cd8a54f8f1a683b50df6f2ad91ecf0e1e488f1982a97046e9",
+  "RepoTags": [
+   "portainer/portainer-ce:2.19.4"
+  ],
+  "RepoDigests": [
+   "portainer/portainer-ce@sha256:16c33f4b15edcfa6921a0c254b021a3ad2b07d7ba84ada3362836b0ed602aa29"
+  ],
+  "Created": "2026-07-01T10:00:00Z",
+  "Size": 300000000,
+  "Architecture": "amd64",
+  "Config": {}
+ },
+ {
+  "Id": "sha256:f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+  "RepoTags": [
+   "traefik/whoami:v1.10"
+  ],
+  "RepoDigests": [
+   "traefik/whoami@sha256:de0db2168a35a8d3bbc66bacf5091b1c2653b1f18a145d0c5f58875ee02b6a44"
+  ],
+  "Created": "2026-06-01T10:00:00Z",
+  "Size": 6000000,
+  "Architecture": "amd64",
+  "Config": {}
+ },
+ {
+  "Id": "sha256:c49fea7425fa7f8699897a97c159c6690267d9003bb78c53fafa8fc15c325d84",
+  "RepoTags": [
+   "redis:6"
+  ],
+  "RepoDigests": [
+   "redis@sha256:456330f4940ecbe7580a63cd7929945a6260259b692886d3907ed62c6c25a5bb"
+  ],
+  "Created": "2025-05-01T10:00:00Z",
+  "Size": 100000000,
+  "Architecture": "amd64",
+  "Config": {}
+ }
+]

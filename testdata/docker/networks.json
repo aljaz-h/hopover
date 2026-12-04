@@ -1,0 +1,52 @@
+[
+ {
+  "Id": "28e45e95b3708fca340549c8e675295af30a6c4c5c71f4ab7468ae0b45a63c19",
+  "Name": "bridge",
+  "Driver": "bridge",
+  "EnableIPv6": false,
+  "Internal": false,
+  "Labels": null,
+  "IPAM": {
+   "Config": [
+    {
+     "Subnet": "172.17.0.0/16"
+    }
+   ]
+  }
+ },
+ {
+  "Id": "4f525e48eaa17316e1c70021696c24b29ab16c69ce84854f037c4e395edf3005",
+  "Name": "app1_default",
+  "Driver": "bridge",
+  "EnableIPv6": false,
+  "Internal": false,
+  "Labels": {
+   "com.docker.compose.project": "app1"
+  },
+  "IPAM": {
+   "Config": [
+    {
+     "Subnet": "172.18.0.0/16"
+    }
+   ]
+  }
+ },
+ {
+  "Id": "2345e171fecd58920cc0c3d987d056d2b1064f0b7c0bbb874e181e2a33b676d5",
+  "Name": "shared_ext",
+  "Driver": "bridge",
+  "EnableIPv6": true,
+  "Internal": false,
+  "Labels": null,
+  "IPAM": {
+   "Config": [
+    {
+     "Subnet": "172.19.0.0/16"
+    },
+    {
+     "Subnet": "fd00:dead:beef::/64"
+    }
+   ]
+  }
+ }
+]

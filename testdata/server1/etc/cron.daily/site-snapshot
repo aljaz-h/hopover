@@ -1,0 +1,2 @@
+#!/bin/sh
+tar -czf /srv/misc/site-$(date +%F).tar.gz /var/www/site

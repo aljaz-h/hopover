@@ -1,0 +1,1522 @@
+{
+  "schema_version": 1,
+  "tool_version": "test",
+  "generated_at": "2026-12-04T12:00:00Z",
+  "scan": {
+    "root": "\u003cfixture\u003e",
+    "live": true,
+    "run_as_root": true,
+    "sizes_enabled": true,
+    "search_roots": [
+      "/home",
+      "/srv",
+      "/opt",
+      "/root",
+      "/var/www"
+    ],
+    "limits": {
+      "max_depth": 6,
+      "max_entries_per_root": 200000,
+      "max_file_bytes": 262144
+    },
+    "partial": [],
+    "stock_jobs_ignored": 4
+  },
+  "host": {
+    "hostname": "sample-vps",
+    "os": {
+      "id": "ubuntu",
+      "version": "22.04",
+      "codename": "jammy",
+      "pretty": "Ubuntu 22.04.4 LTS"
+    },
+    "arch": "amd64",
+    "kernel": "",
+    "docker": {
+      "available": true,
+      "version": "27.3.1",
+      "compose_version": "2.29.1"
+    },
+    "addresses": [
+      {
+        "interface": "ens10",
+        "family": "ipv4",
+        "address": "10.0.0.2",
+        "prefix": 32,
+        "kind": "private"
+      },
+      {
+        "interface": "eth0",
+        "family": "ipv4",
+        "address": "203.0.113.10",
+        "prefix": 24,
+        "kind": "public"
+      },
+      {
+        "interface": "eth0",
+        "family": "ipv6",
+        "address": "2001:db8::10",
+        "prefix": 64,
+        "kind": "public"
+      }
+    ],
+    "listening_ports": [
+      {
+        "proto": "tcp",
+        "address": "0.0.0.0",
+        "port": 22,
+        "process": "sshd",
+        "local_only": false
+      },
+      {
+        "proto": "tcp",
+        "address": "::",
+        "port": 22,
+        "process": "sshd",
+        "local_only": false
+      },
+      {
+        "proto": "udp",
+        "address": "127.0.0.53",
+        "port": 53,
+        "process": "systemd-resolve",
+        "local_only": true
+      },
+      {
+        "proto": "tcp",
+        "address": "0.0.0.0",
+        "port": 80,
+        "process": "docker-proxy",
+        "local_only": false
+      },
+      {
+        "proto": "tcp",
+        "address": "0.0.0.0",
+        "port": 443,
+        "process": "docker-proxy",
+        "local_only": false
+      },
+      {
+        "proto": "tcp",
+        "address": "127.0.0.1",
+        "port": 5432,
+        "process": "postgres",
+        "local_only": true
+      }
+    ],
+    "disks": [
+      {
+        "filesystem": "/dev/sda1",
+        "type": "ext4",
+        "mount_point": "/",
+        "total_bytes": 42000000000,
+        "used_bytes": 31000000000,
+        "free_bytes": 11000000000
+      },
+      {
+        "filesystem": "/dev/sdb1",
+        "type": "ext4",
+        "mount_point": "/mnt/data disk",
+        "total_bytes": 100000000000,
+        "used_bytes": 95000000000,
+        "free_bytes": 5000000000
+      }
+    ]
+  },
+  "compose_projects": [
+    {
+      "id": "project:app1",
+      "name": "app1",
+      "working_dir": "/srv/app1",
+      "state": "running",
+      "managed_by": "compose",
+      "discovered_by": [
+        "docker-labels",
+        "filesystem"
+      ],
+      "files": [
+        {
+          "path": "/srv/app1/docker-compose.yml",
+          "role": "base",
+          "active": true
+        },
+        {
+          "path": "/srv/app1/docker-compose.override.yml",
+          "role": "override",
+          "active": true
+        },
+        {
+          "path": "/srv/app1/docker-compose.prod.yml",
+          "role": "variant",
+          "active": false
+        }
+      ],
+      "env_files": [
+        {
+          "path": "/srv/app1/.env",
+          "exists": true,
+          "mode": "0644",
+          "keys": [
+            "API_KEY",
+            "DATA_DIR",
+            "DB_PASSWORD",
+            "TAG"
+          ],
+          "secret_keys": [
+            "API_KEY",
+            "DB_PASSWORD"
+          ],
+          "used_by": [
+            "web"
+          ]
+        }
+      ],
+      "services": [
+        {
+          "name": "db",
+          "depends_on": [],
+          "image": {
+            "ref": "postgres:16",
+            "source": "registry",
+            "id": "sha256:7bdc25d1694ef984782a16f6f1710c1c6bc83ba7a131b515baf532bea021d011",
+            "digests": [
+              "postgres@sha256:a55eabf69723fca42a1c33eb79b414873e0a3f4d15a950e5babdb65145836e15"
+            ],
+            "tags": [
+              "postgres:16"
+            ],
+            "created": "2026-09-01T10:00:00Z",
+            "pinned": true,
+            "size_bytes": 400000000
+          },
+          "containers": [
+            {
+              "name": "app1-db-1",
+              "id": "19e3ab70ef60491b24fe44937740914769f497cb0cd460697157c64838a8bcec",
+              "state": "running",
+              "started_at": "2026-11-20T08:00:00Z",
+              "restart_policy": "unless-stopped"
+            }
+          ],
+          "mounts": [
+            {
+              "type": "volume",
+              "source": "/var/lib/docker/volumes/app1_pgdata/_data",
+              "target": "/var/lib/postgresql/data",
+              "volume": "app1_pgdata",
+              "read_only": false,
+              "exists": true,
+              "size_bytes": 1048576,
+              "size_known": true,
+              "owners": [
+                {
+                  "uid": 0,
+                  "gid": 0,
+                  "count": 5
+                }
+              ]
+            }
+          ],
+          "networks": [
+            "app1_default"
+          ],
+          "ports": [],
+          "env_keys": [
+            "PG_MAJOR",
+            "PG_VERSION",
+            "POSTGRES_PASSWORD"
+          ],
+          "secret_keys": [
+            "POSTGRES_PASSWORD"
+          ],
+          "version_env": {
+            "PG_MAJOR": "16",
+            "PG_VERSION": "16.4-1.pgdg120+1"
+          }
+        },
+        {
+          "name": "web",
+          "depends_on": [
+            "db",
+            "worker"
+          ],
+          "image": {
+            "ref": "ghcr.io/example/web:1.2.3",
+            "source": "registry",
+            "id": "sha256:4b5e57f6eb2f42b9039b3d1e13929295f231749c510cbe341cd68036d9af97e2",
+            "digests": [
+              "ghcr.io/example/web@sha256:44ec26d85422564fabd83a0bf80b6337d08c3948e7d235094e2110fd5808e1a3"
+            ],
+            "tags": [
+              "ghcr.io/example/web:1.2.3"
+            ],
+            "created": "2026-10-01T10:00:00Z",
+            "version_label": "1.2.3",
+            "pinned": true,
+            "size_bytes": 123456789
+          },
+          "containers": [
+            {
+              "name": "app1-web-1",
+              "id": "38cb51156eae27a768bcba4445c64ac6b8ca6513d04fd52c3bd381564fdf6d25",
+              "state": "running",
+              "health": "healthy",
+              "started_at": "2026-11-20T08:00:00Z",
+              "restart_policy": "unless-stopped"
+            }
+          ],
+          "mounts": [
+            {
+              "type": "bind",
+              "source": "/srv/app1/config.yml",
+              "target": "/app/config.yml",
+              "read_only": true,
+              "exists": true,
+              "size_bytes": 11,
+              "size_known": true,
+              "owners": [
+                {
+                  "uid": 0,
+                  "gid": 0,
+                  "count": 1
+                }
+              ]
+            },
+            {
+              "type": "bind",
+              "source": "/srv/app1/data",
+              "target": "/app/data",
+              "read_only": false,
+              "exists": true,
+              "size_bytes": 1048576,
+              "size_known": true,
+              "owners": [
+                {
+                  "uid": 0,
+                  "gid": 0,
+                  "count": 7
+                }
+              ]
+            }
+          ],
+          "networks": [
+            "app1_default"
+          ],
+          "ports": [
+            "8080:80"
+          ],
+          "env_keys": [
+            "API_KEY",
+            "DATA_DIR",
+            "DB_HOST",
+            "DB_PASSWORD",
+            "DEBUG",
+            "SECRET_KEY",
+            "TAG"
+          ],
+          "secret_keys": [
+            "API_KEY",
+            "DB_PASSWORD",
+            "SECRET_KEY"
+          ],
+          "labels": {
+            "org.example.checksum": "[REDACTED]",
+            "org.example.contact": "ops@example.com",
+            "traefik.http.middlewares.auth.basicauth.users": "[REDACTED]",
+            "traefik.http.routers.web.rule": "Host(`example.com`)"
+          },
+          "healthcheck": "CMD-SHELL curl -fsS -u admin:*** http://localhost/health",
+          "command": "gunicorn --bind 0.0.0.0:80 --token=***"
+        },
+        {
+          "name": "worker",
+          "depends_on": [
+            "db"
+          ],
+          "image": {
+            "ref": "app1-worker",
+            "source": "local-build",
+            "id": "sha256:87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+            "tags": [
+              "app1-worker:latest"
+            ],
+            "created": "2026-11-01T10:00:00Z",
+            "pinned": true,
+            "build": {
+              "context": "/srv/app1/worker",
+              "git_branch": "main",
+              "git_commit": "0123456789abcdef0123456789abcdef01234567",
+              "note": "Built locally. Uncommitted changes cannot be ruled out, so the git commit alone does not reproduce this image; keep the exact image (ID) or copy the build context as it is on disk."
+            },
+            "size_bytes": 90000000
+          },
+          "containers": [
+            {
+              "name": "app1-worker-1",
+              "id": "14dfd6fc0530765f6c52d581b06fa51a22977ba644e1fbd8c633c2e837e011d4",
+              "state": "running",
+              "started_at": "2026-11-20T08:00:00Z",
+              "restart_policy": "unless-stopped"
+            }
+          ],
+          "mounts": [],
+          "networks": [
+            "app1_default"
+          ],
+          "ports": [],
+          "env_keys": [],
+          "secret_keys": []
+        }
+      ],
+      "networks": [
+        {
+          "name": "app1_default",
+          "declared_as": "default",
+          "external": false,
+          "exists_on_host": true
+        }
+      ],
+      "volumes": [
+        "volume:app1_pgdata"
+      ],
+      "start_order": [
+        "db",
+        "worker",
+        "web"
+      ],
+      "notes": [
+        "Variant compose file present but not part of the active set: /srv/app1/docker-compose.prod.yml. When the project is stopped, Hopover cannot tell which variant you use."
+      ]
+    },
+    {
+      "id": "project:stopped",
+      "name": "stopped",
+      "working_dir": "/srv/stopped",
+      "state": "stopped",
+      "managed_by": "compose",
+      "discovered_by": [
+        "filesystem"
+      ],
+      "files": [
+        {
+          "path": "/srv/stopped/compose.yaml",
+          "role": "base",
+          "active": true
+        }
+      ],
+      "env_files": [],
+      "services": [
+        {
+          "name": "cache",
+          "depends_on": [],
+          "image": {
+            "ref": "redis:7",
+            "source": "registry",
+            "id": "sha256:34fb46c847bb9df96e5205a39d382f648a6e8dce1e014cd85b4ca6a88d88ed03",
+            "digests": [
+              "redis@sha256:ca8ce73eb21a18bacbd0a31708c4f45b9cc0f2bac070ad37a7772ce12b499707"
+            ],
+            "tags": [
+              "redis:7",
+              "redis:7.2"
+            ],
+            "created": "2026-05-01T10:00:00Z",
+            "pinned": true,
+            "size_bytes": 100000000
+          },
+          "containers": [],
+          "mounts": [
+            {
+              "type": "volume",
+              "source": "/var/lib/docker/volumes/stopped_data/_data",
+              "target": "/data",
+              "volume": "stopped_data",
+              "read_only": false,
+              "exists": true,
+              "size_bytes": 1048576,
+              "size_known": true,
+              "owners": [
+                {
+                  "uid": 0,
+                  "gid": 0,
+                  "count": 2
+                }
+              ]
+            },
+            {
+              "type": "bind",
+              "source": "/srv/stopped/conf",
+              "target": "/usr/local/etc/redis",
+              "read_only": false,
+              "exists": true,
+              "size_bytes": 1048576,
+              "size_known": true,
+              "owners": [
+                {
+                  "uid": 0,
+                  "gid": 0,
+                  "count": 2
+                }
+              ]
+            }
+          ],
+          "networks": [
+            "shared_ext"
+          ],
+          "ports": [],
+          "env_keys": [],
+          "secret_keys": []
+        }
+      ],
+      "networks": [
+        {
+          "name": "shared_ext",
+          "declared_as": "shared_ext",
+          "external": true,
+          "exists_on_host": true
+        }
+      ],
+      "volumes": [
+        "volume:stopped_data"
+      ],
+      "start_order": [
+        "cache"
+      ]
+    },
+    {
+      "id": "project:whoami",
+      "name": "whoami",
+      "working_dir": "/data/compose/3",
+      "state": "running",
+      "managed_by": "portainer",
+      "discovered_by": [
+        "docker-labels"
+      ],
+      "files": [
+        {
+          "path": "/var/lib/docker/volumes/portainer_data/_data/compose/3/docker-compose.yml",
+          "role": "base",
+          "active": true
+        }
+      ],
+      "env_files": [],
+      "services": [
+        {
+          "name": "whoami",
+          "depends_on": [],
+          "image": {
+            "ref": "traefik/whoami:v1.10",
+            "source": "registry",
+            "id": "sha256:f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+            "digests": [
+              "traefik/whoami@sha256:de0db2168a35a8d3bbc66bacf5091b1c2653b1f18a145d0c5f58875ee02b6a44"
+            ],
+            "tags": [
+              "traefik/whoami:v1.10"
+            ],
+            "created": "2026-06-01T10:00:00Z",
+            "pinned": true,
+            "size_bytes": 6000000
+          },
+          "containers": [
+            {
+              "name": "stack-whoami-1",
+              "id": "2c079f0f9317b338ab07dcc43812be93686502515a11282e188b58ee38e29023",
+              "state": "running",
+              "started_at": "2026-11-20T08:00:00Z",
+              "restart_policy": "unless-stopped"
+            }
+          ],
+          "mounts": [],
+          "networks": [
+            "bridge"
+          ],
+          "ports": [],
+          "env_keys": [],
+          "secret_keys": []
+        }
+      ],
+      "networks": [
+        {
+          "name": "bridge",
+          "declared_as": "",
+          "external": false,
+          "exists_on_host": true
+        }
+      ],
+      "volumes": [],
+      "start_order": [
+        "whoami"
+      ],
+      "notes": [
+        "Managed by Portainer: stack files and variables live in Portainer's data volume. Recreate the stack in Portainer on the new server, or migrate Portainer's data; Hopover does not move it automatically."
+      ]
+    }
+  ],
+  "unmanaged_containers": [
+    {
+      "id": "container:legacy-redis",
+      "name": "legacy-redis",
+      "origin": "docker-run",
+      "needs_manual_attention": true,
+      "reason": "Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file.",
+      "state": "exited",
+      "image": {
+        "ref": "redis:6",
+        "source": "registry",
+        "id": "sha256:c49fea7425fa7f8699897a97c159c6690267d9003bb78c53fafa8fc15c325d84",
+        "digests": [
+          "redis@sha256:456330f4940ecbe7580a63cd7929945a6260259b692886d3907ed62c6c25a5bb"
+        ],
+        "tags": [
+          "redis:6"
+        ],
+        "created": "2025-05-01T10:00:00Z",
+        "pinned": true,
+        "size_bytes": 100000000
+      },
+      "container": {
+        "name": "legacy-redis",
+        "id": "5d465e31a1a41e84728e2bfd626a162a850bf131167ee2334f79e35631f8a21e",
+        "state": "exited",
+        "started_at": "2026-11-20T08:00:00Z",
+        "restart_policy": "no"
+      },
+      "mounts": [],
+      "networks": [
+        "bridge"
+      ],
+      "ports": [],
+      "env_keys": [],
+      "secret_keys": [],
+      "command": "redis-server --requirepass ***",
+      "network_mode": "default"
+    },
+    {
+      "id": "container:npm",
+      "name": "npm",
+      "origin": "docker-run",
+      "needs_manual_attention": true,
+      "reason": "Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file.",
+      "state": "running",
+      "image": {
+        "ref": "jc21/nginx-proxy-manager:2.11.3",
+        "source": "registry",
+        "id": "sha256:d79677188687e7b32b43de9d2365a1ff8ae6f1a9e3d494719be542394d99f7dd",
+        "digests": [
+          "jc21/nginx-proxy-manager@sha256:fd62195c3458853c1ea96389155529c929127db1ae7c03ac34f5f6079843ac79"
+        ],
+        "tags": [
+          "jc21/nginx-proxy-manager:2.11.3"
+        ],
+        "created": "2026-08-01T10:00:00Z",
+        "pinned": true,
+        "size_bytes": 500000000
+      },
+      "container": {
+        "name": "npm",
+        "id": "261cd7d4c0976428bcca7c8abf1e3a86952191ce41fe8639ec3b14d358265d4e",
+        "state": "running",
+        "started_at": "2026-11-20T08:00:00Z",
+        "restart_policy": "unless-stopped"
+      },
+      "mounts": [
+        {
+          "type": "bind",
+          "source": "/srv/npm/data",
+          "target": "/data",
+          "read_only": false,
+          "exists": true,
+          "size_bytes": 1048576,
+          "size_known": true,
+          "owners": [
+            {
+              "uid": 0,
+              "gid": 0,
+              "count": 7
+            }
+          ]
+        },
+        {
+          "type": "bind",
+          "source": "/srv/npm/letsencrypt",
+          "target": "/etc/letsencrypt",
+          "read_only": false,
+          "exists": true,
+          "size_bytes": 1048576,
+          "size_known": true,
+          "owners": [
+            {
+              "uid": 0,
+              "gid": 0,
+              "count": 6
+            }
+          ]
+        }
+      ],
+      "networks": [
+        "bridge"
+      ],
+      "ports": [
+        "443:443/tcp",
+        "80:80/tcp",
+        "81:81/tcp"
+      ],
+      "env_keys": [
+        "DB_SQLITE_FILE",
+        "NPM_BUILD_VERSION"
+      ],
+      "secret_keys": [],
+      "network_mode": "default",
+      "version_env": {
+        "NPM_BUILD_VERSION": "2.11.3"
+      }
+    },
+    {
+      "id": "container:portainer",
+      "name": "portainer",
+      "origin": "portainer-server",
+      "needs_manual_attention": true,
+      "reason": "This is Portainer itself. Its data volume holds stack definitions and settings; migrate it deliberately (same version) or set Portainer up fresh.",
+      "state": "running",
+      "image": {
+        "ref": "portainer/portainer-ce:2.19.4",
+        "source": "registry",
+        "id": "sha256:7f331a0764ad607cd8a54f8f1a683b50df6f2ad91ecf0e1e488f1982a97046e9",
+        "digests": [
+          "portainer/portainer-ce@sha256:16c33f4b15edcfa6921a0c254b021a3ad2b07d7ba84ada3362836b0ed602aa29"
+        ],
+        "tags": [
+          "portainer/portainer-ce:2.19.4"
+        ],
+        "created": "2026-07-01T10:00:00Z",
+        "pinned": true,
+        "size_bytes": 300000000
+      },
+      "container": {
+        "name": "portainer",
+        "id": "9fd6c834df78bcbee635c243df87e5b6ced4c83862a48a8412d430f2b9b2d3da",
+        "state": "running",
+        "started_at": "2026-11-20T08:00:00Z",
+        "restart_policy": "unless-stopped"
+      },
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/portainer_data/_data",
+          "target": "/data",
+          "volume": "portainer_data",
+          "read_only": false,
+          "exists": true,
+          "size_bytes": 1048576,
+          "size_known": true,
+          "owners": [
+            {
+              "uid": 0,
+              "gid": 0,
+              "count": 4
+            }
+          ]
+        },
+        {
+          "type": "bind",
+          "source": "/var/run/docker.sock",
+          "target": "/var/run/docker.sock",
+          "read_only": false,
+          "exists": false,
+          "size_bytes": 0,
+          "size_known": false,
+          "note": "source does not exist (or is unreadable) on this host"
+        }
+      ],
+      "networks": [
+        "bridge"
+      ],
+      "ports": [],
+      "env_keys": [],
+      "secret_keys": [],
+      "network_mode": "default"
+    },
+    {
+      "id": "container:portainer-made",
+      "name": "portainer-made",
+      "origin": "portainer",
+      "needs_manual_attention": true,
+      "reason": "Created through Portainer (no Compose project). Recreate it from its settings on the new server, or move it into a compose file.",
+      "state": "running",
+      "image": {
+        "ref": "traefik/whoami:v1.10",
+        "source": "registry",
+        "id": "sha256:f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+        "digests": [
+          "traefik/whoami@sha256:de0db2168a35a8d3bbc66bacf5091b1c2653b1f18a145d0c5f58875ee02b6a44"
+        ],
+        "tags": [
+          "traefik/whoami:v1.10"
+        ],
+        "created": "2026-06-01T10:00:00Z",
+        "pinned": true,
+        "size_bytes": 6000000
+      },
+      "container": {
+        "name": "portainer-made",
+        "id": "9e4a00eef9e75f92d51e3c8591ede0c28c433661d6676814ac9f513b488e6819",
+        "state": "running",
+        "started_at": "2026-11-20T08:00:00Z",
+        "restart_policy": "unless-stopped"
+      },
+      "mounts": [],
+      "networks": [
+        "bridge"
+      ],
+      "ports": [],
+      "env_keys": [],
+      "secret_keys": [],
+      "labels": {
+        "io.portainer.accesscontrol.teams": "ops"
+      },
+      "network_mode": "default"
+    }
+  ],
+  "volumes": [
+    {
+      "id": "volume:5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614",
+      "name": "5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614",
+      "driver": "local",
+      "mountpoint": "/var/lib/docker/volumes/5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614/_data",
+      "anonymous": true,
+      "status": "orphaned",
+      "used_by": [],
+      "reason": "anonymous volume not used by any container (leftover of a removed container)",
+      "size_bytes": 1048576,
+      "size_known": true,
+      "owners": [
+        {
+          "uid": 0,
+          "gid": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "volume:app1_pgdata",
+      "name": "app1_pgdata",
+      "driver": "local",
+      "mountpoint": "/var/lib/docker/volumes/app1_pgdata/_data",
+      "project": "app1",
+      "anonymous": false,
+      "status": "in-use",
+      "used_by": [
+        "app1/db"
+      ],
+      "reason": "mounted by a running container",
+      "size_bytes": 1048576,
+      "size_known": true,
+      "owners": [
+        {
+          "uid": 0,
+          "gid": 0,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "id": "volume:oldproj_cache",
+      "name": "oldproj_cache",
+      "driver": "local",
+      "mountpoint": "/var/lib/docker/volumes/oldproj_cache/_data",
+      "project": "oldproj",
+      "anonymous": false,
+      "status": "orphaned",
+      "used_by": [],
+      "reason": "created by compose project 'oldproj', which has no containers and no compose file was found for it",
+      "size_bytes": 1048576,
+      "size_known": true,
+      "owners": [
+        {
+          "uid": 0,
+          "gid": 0,
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "volume:portainer_data",
+      "name": "portainer_data",
+      "driver": "local",
+      "mountpoint": "/var/lib/docker/volumes/portainer_data/_data",
+      "anonymous": false,
+      "status": "in-use",
+      "used_by": [
+        "container/portainer"
+      ],
+      "reason": "mounted by a running container",
+      "size_bytes": 1048576,
+      "size_known": true,
+      "owners": [
+        {
+          "uid": 0,
+          "gid": 0,
+          "count": 4
+        }
+      ]
+    },
+    {
+      "id": "volume:stopped_data",
+      "name": "stopped_data",
+      "driver": "local",
+      "mountpoint": "/var/lib/docker/volumes/stopped_data/_data",
+      "project": "stopped",
+      "anonymous": false,
+      "status": "declared-stopped-project",
+      "used_by": [
+        "stopped/cache"
+      ],
+      "reason": "declared by project:stopped, which has no containers",
+      "size_bytes": 1048576,
+      "size_known": true,
+      "owners": [
+        {
+          "uid": 0,
+          "gid": 0,
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "networks": [
+    {
+      "id": "network:app1_default",
+      "name": "app1_default",
+      "driver": "bridge",
+      "project": "app1",
+      "external": false,
+      "ipv6_enabled": false,
+      "subnets": [
+        "172.18.0.0/16"
+      ]
+    },
+    {
+      "id": "network:shared_ext",
+      "name": "shared_ext",
+      "driver": "bridge",
+      "external": true,
+      "ipv6_enabled": true,
+      "subnets": [
+        "172.19.0.0/16",
+        "fd00:dead:beef::/64"
+      ]
+    }
+  ],
+  "databases": {
+    "postgres": [
+      {
+        "id": "postgres:app1/db",
+        "location": "container",
+        "project": "app1",
+        "service": "db",
+        "container": "app1-db-1",
+        "image": "postgres:16",
+        "version": "16",
+        "version_source": "PG_VERSION file in the data directory",
+        "running": true,
+        "data_path": "/var/lib/docker/volumes/app1_pgdata/_data",
+        "size_bytes": 1048576,
+        "size_known": true,
+        "dependents": [
+          "app1/web",
+          "app1/worker"
+        ],
+        "secret_keys": [
+          "POSTGRES_PASSWORD"
+        ],
+        "migration": "dump-restore",
+        "notes": [
+          "Migrate with pg_dumpall (roles and databases) or per-database pg_dump and restore; the new server needs the same or a newer major version. Never copy the data directory of a running server."
+        ]
+      }
+    ],
+    "sqlite": [
+      {
+        "id": "sqlite:/srv/app1/data/app.db",
+        "path": "/srv/app1/data/app.db",
+        "size_bytes": 4096,
+        "page_size": 4096,
+        "wal_mode": true,
+        "related_files": [
+          {
+            "path": "/srv/app1/data/app.db-wal",
+            "kind": "wal",
+            "size_bytes": 8
+          },
+          {
+            "path": "/srv/app1/data/app.db-shm",
+            "kind": "shm",
+            "size_bytes": 32
+          }
+        ],
+        "owner": {
+          "project": "app1",
+          "service": "web",
+          "container": "app1-web-1",
+          "container_path": "/app/data/app.db"
+        },
+        "app_running": true,
+        "migration": "copy-after-stop",
+        "notes": [
+          "Used by a running container (app1/web): stop it before copying, or the copy can be inconsistent.",
+          "A non-empty -wal or -journal file exists: copy the database together with its -wal, -shm and -journal files after stopping the app."
+        ]
+      },
+      {
+        "id": "sqlite:/srv/misc/host-app.sqlite3",
+        "path": "/srv/misc/host-app.sqlite3",
+        "size_bytes": 4096,
+        "page_size": 4096,
+        "wal_mode": false,
+        "related_files": [],
+        "app_running": false,
+        "migration": "copy-after-stop",
+        "notes": [
+          "No container mounts this path: it belongs to a host application, or is unused."
+        ]
+      },
+      {
+        "id": "sqlite:/srv/npm/data/database.sqlite",
+        "path": "/srv/npm/data/database.sqlite",
+        "size_bytes": 4096,
+        "page_size": 4096,
+        "wal_mode": false,
+        "related_files": [],
+        "owner": {
+          "container": "npm",
+          "container_path": "/data/database.sqlite"
+        },
+        "app_running": true,
+        "migration": "copy-after-stop",
+        "notes": [
+          "Used by a running container (container/npm): stop it before copying, or the copy can be inconsistent."
+        ]
+      }
+    ]
+  },
+  "nginx_proxy_manager": [
+    {
+      "id": "npm:container/npm",
+      "container": "npm",
+      "running": true,
+      "image": {
+        "ref": "jc21/nginx-proxy-manager:2.11.3",
+        "source": "registry",
+        "id": "sha256:d79677188687e7b32b43de9d2365a1ff8ae6f1a9e3d494719be542394d99f7dd",
+        "digests": [
+          "jc21/nginx-proxy-manager@sha256:fd62195c3458853c1ea96389155529c929127db1ae7c03ac34f5f6079843ac79"
+        ],
+        "tags": [
+          "jc21/nginx-proxy-manager:2.11.3"
+        ],
+        "created": "2026-08-01T10:00:00Z",
+        "pinned": true,
+        "size_bytes": 500000000
+      },
+      "version": "2.11.3",
+      "version_source": "NPM_BUILD_VERSION in the container",
+      "data_path": "/srv/npm/data",
+      "letsencrypt_path": "/srv/npm/letsencrypt",
+      "data_size_bytes": 1048576,
+      "letsencrypt_size_bytes": 1048576,
+      "sizes_known": true,
+      "database_type": "sqlite",
+      "database_path": "/srv/npm/data/database.sqlite",
+      "proxy_host_config_files": 2,
+      "certificates": 2,
+      "admin_port_published": "81:81/tcp",
+      "notes": [
+        "DB_SQLITE_FILE is set: the SQLite file may not be at the default location.",
+        "Keep the same NPM version on the new server; apply configuration changes afterwards through its API (later milestone).",
+        "Copy the data and Let's Encrypt folders with ownership and permissions intact, after stopping the container (SQLite)."
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job:cron:/etc/cron.d/backup-db:4",
+      "kind": "cron",
+      "owner": "root",
+      "schedule": "0 3 * * *",
+      "enabled": true,
+      "command": "/usr/local/bin/backup-db.sh \u003e\u003e /var/log/backup-db.log 2\u003e\u00261",
+      "source": "/etc/cron.d/backup-db:4",
+      "scripts": [
+        "/usr/local/bin/backup-db.sh"
+      ],
+      "tools": [
+        "docker",
+        "gzip",
+        "pg_dump",
+        "rclone"
+      ],
+      "containers": [
+        "app1-db-1"
+      ],
+      "missing_dependencies": [
+        "command rclone"
+      ],
+      "env_keys": [
+        "MAILTO",
+        "DB_TOKEN_FILE"
+      ],
+      "secret_refs": [
+        {
+          "name": "PGPASSWORD",
+          "where": "/usr/local/bin/backup-db.sh:3",
+          "inline": true
+        }
+      ],
+      "credential_files": [
+        {
+          "path": "/root/.config/rclone/rclone.conf",
+          "kind": "rclone-config",
+          "exists": true,
+          "mode": "0644"
+        }
+      ],
+      "destinations": [
+        "$OUT",
+        "b2:mybucket/db"
+      ],
+      "dated_output": true
+    },
+    {
+      "id": "job:cron:/etc/cron.daily/site-snapshot",
+      "kind": "cron",
+      "owner": "root",
+      "schedule": "@daily",
+      "enabled": true,
+      "command": "/etc/cron.daily/site-snapshot",
+      "source": "/etc/cron.daily/site-snapshot",
+      "scripts": [
+        "/etc/cron.daily/site-snapshot"
+      ],
+      "tools": [
+        "tar"
+      ],
+      "destinations": [
+        "/srv/misc/site-$(date +%F).tar.gz"
+      ],
+      "dated_output": true
+    },
+    {
+      "id": "job:cron:/etc/crontab:6",
+      "kind": "cron",
+      "owner": "root",
+      "schedule": "30 4 * * 0",
+      "enabled": true,
+      "command": "/usr/local/bin/cleanup-tmp.sh",
+      "source": "/etc/crontab:6",
+      "scripts": [
+        "/usr/local/bin/cleanup-tmp.sh"
+      ],
+      "tools": [],
+      "env_keys": [
+        "SHELL",
+        "PATH"
+      ],
+      "dated_output": false
+    },
+    {
+      "id": "job:cron:/var/spool/cron/crontabs/deploy:1",
+      "kind": "cron",
+      "owner": "deploy",
+      "schedule": "*/10 * * * *",
+      "enabled": true,
+      "command": "tar -czf /srv/misc/site.tar.gz /var/www/site",
+      "source": "/var/spool/cron/crontabs/deploy:1",
+      "scripts": [],
+      "tools": [
+        "tar"
+      ],
+      "destinations": [
+        "/srv/misc/site.tar.gz"
+      ],
+      "dated_output": false
+    },
+    {
+      "id": "job:cron:/var/spool/cron/crontabs/deploy:2",
+      "kind": "cron",
+      "owner": "deploy",
+      "schedule": "@reboot",
+      "enabled": true,
+      "command": "/srv/app1/bin/warmup.sh",
+      "source": "/var/spool/cron/crontabs/deploy:2",
+      "scripts": [
+        "/srv/app1/bin/warmup.sh"
+      ],
+      "tools": [
+        "curl"
+      ],
+      "dated_output": false
+    },
+    {
+      "id": "job:systemd:weekly-sync.timer",
+      "kind": "systemd-timer",
+      "owner": "root",
+      "schedule": "OnCalendar=Sun 02:00",
+      "enabled": true,
+      "command": "/usr/bin/rsync -a /srv/app1/data/ /mnt/backups/app1-data/",
+      "source": "/etc/systemd/system/weekly-sync.timer",
+      "scripts": [],
+      "tools": [
+        "rsync"
+      ],
+      "env_keys": [
+        "API_TOKEN"
+      ],
+      "secret_refs": [
+        {
+          "name": "API_TOKEN",
+          "where": "/etc/systemd/system/weekly-sync.service",
+          "inline": true
+        }
+      ],
+      "credential_files": [
+        {
+          "path": "/etc/default/sync",
+          "kind": "env-file",
+          "exists": true,
+          "mode": "0600"
+        }
+      ],
+      "destinations": [
+        "/mnt/backups/app1-data/"
+      ],
+      "dated_output": false
+    }
+  ],
+  "scripts": [
+    {
+      "path": "/etc/cron.daily/site-snapshot",
+      "size_bytes": 67,
+      "readable": true,
+      "tools": [
+        "tar"
+      ],
+      "destinations": [
+        "/srv/misc/site-$(date +%F).tar.gz"
+      ],
+      "dated_output": true
+    },
+    {
+      "path": "/opt/tools/pg-backup-all.sh",
+      "size_bytes": 70,
+      "readable": true,
+      "tools": [
+        "pg_dumpall"
+      ],
+      "destinations": [
+        "/srv/backups/all-$(date +%F).sql"
+      ],
+      "dated_output": true
+    },
+    {
+      "path": "/srv/app1/bin/warmup.sh",
+      "size_bytes": 52,
+      "readable": true,
+      "tools": [
+        "curl"
+      ],
+      "dated_output": false
+    },
+    {
+      "path": "/usr/local/bin/backup-db.sh",
+      "size_bytes": 277,
+      "readable": true,
+      "tools": [
+        "docker",
+        "gzip",
+        "pg_dump",
+        "rclone"
+      ],
+      "containers": [
+        "app1-db-1"
+      ],
+      "destinations": [
+        "$OUT",
+        "b2:mybucket/db"
+      ],
+      "dated_output": true,
+      "secret_refs": [
+        {
+          "name": "PGPASSWORD",
+          "where": "/usr/local/bin/backup-db.sh:3",
+          "inline": true
+        }
+      ],
+      "credential_files": [
+        {
+          "path": "/root/.config/rclone/rclone.conf",
+          "kind": "rclone-config",
+          "exists": true,
+          "mode": "0644"
+        }
+      ]
+    },
+    {
+      "path": "/usr/local/bin/cleanup-tmp.sh",
+      "size_bytes": 40,
+      "readable": true,
+      "tools": [],
+      "dated_output": false
+    }
+  ],
+  "backups": [
+    {
+      "id": "backup:dumps:/srv/backups",
+      "kind": "dump-folder",
+      "name": "backups",
+      "path": "/srv/backups",
+      "confidence": "high",
+      "reasons": [
+        "3 dump/archive files (.gz), newest 2026-11-30",
+        "folder name looks like a backup location",
+        "3 file names contain dates",
+        "a scheduled job or script writes here"
+      ],
+      "related": [
+        "backup:script:/opt/tools/pg-backup-all.sh"
+      ],
+      "newest_output": "2026-11-30T03:00:00Z",
+      "output_files": 3
+    },
+    {
+      "id": "backup:dumps:/srv/misc",
+      "kind": "dump-folder",
+      "name": "misc",
+      "path": "/srv/misc",
+      "confidence": "high",
+      "reasons": [
+        "2 dump/archive files (.gz), newest 2026-06-01",
+        "a scheduled job or script writes here"
+      ],
+      "related": [
+        "backup:job:job:cron:/etc/cron.daily/site-snapshot",
+        "backup:job:job:cron:/var/spool/cron/crontabs/deploy:1"
+      ],
+      "newest_output": "2026-06-01T00:00:00Z",
+      "output_files": 2
+    },
+    {
+      "id": "backup:job:job:cron:/etc/cron.d/backup-db:4",
+      "kind": "job",
+      "name": "backup-db.sh",
+      "path": "/usr/local/bin/backup-db.sh",
+      "confidence": "high",
+      "tools": [
+        "pg_dump",
+        "rclone"
+      ],
+      "reasons": [
+        "runs pg_dump, rclone",
+        "scheduled via cron (0 3 * * *)",
+        "job, script or timer name looks like a backup",
+        "destination b2:mybucket/db looks like a backup location",
+        "output name contains the date"
+      ]
+    },
+    {
+      "id": "backup:job:job:cron:/etc/cron.daily/site-snapshot",
+      "kind": "job",
+      "name": "site-snapshot",
+      "path": "/etc/cron.daily/site-snapshot",
+      "confidence": "high",
+      "tools": [
+        "tar"
+      ],
+      "reasons": [
+        "runs tar",
+        "scheduled via cron (@daily)",
+        "job, script or timer name looks like a backup",
+        "output name contains the date",
+        "output folder /srv/misc holds 2 dump/archive files (newest 2026-06-01)"
+      ],
+      "related": [
+        "backup:dumps:/srv/misc"
+      ],
+      "newest_output": "2026-06-01T00:00:00Z",
+      "output_files": 2
+    },
+    {
+      "id": "backup:job:job:systemd:weekly-sync.timer",
+      "kind": "job",
+      "name": "weekly-sync.timer",
+      "path": "/etc/systemd/system/weekly-sync.timer",
+      "confidence": "high",
+      "tools": [
+        "rsync"
+      ],
+      "reasons": [
+        "runs rsync",
+        "scheduled via systemd-timer (OnCalendar=Sun 02:00)",
+        "destination /mnt/backups/app1-data/ looks like a backup location"
+      ]
+    },
+    {
+      "id": "backup:repo:/srv/restic-repo",
+      "kind": "repository",
+      "name": "restic repository",
+      "path": "/srv/restic-repo",
+      "confidence": "high",
+      "tools": [
+        "restic"
+      ],
+      "reasons": [
+        "directory structure matches a restic repository"
+      ]
+    },
+    {
+      "id": "backup:script:/opt/tools/pg-backup-all.sh",
+      "kind": "script",
+      "name": "pg-backup-all.sh",
+      "path": "/opt/tools/pg-backup-all.sh",
+      "confidence": "medium",
+      "tools": [
+        "pg_dumpall"
+      ],
+      "reasons": [
+        "uses pg_dumpall",
+        "no cron job or timer runs this script",
+        "name or path looks like a backup",
+        "destination /srv/backups/all-$(date +%F).sql looks like a backup location",
+        "output name contains the date",
+        "output folder /srv/backups holds dump/archive files"
+      ],
+      "related": [
+        "backup:dumps:/srv/backups"
+      ]
+    },
+    {
+      "id": "backup:job:job:cron:/var/spool/cron/crontabs/deploy:1",
+      "kind": "job",
+      "name": "tar -czf /srv/misc/site.tar.gz /var/www/site",
+      "path": "/var/spool/cron/crontabs/deploy:1",
+      "confidence": "low",
+      "tools": [
+        "tar"
+      ],
+      "reasons": [
+        "runs tar",
+        "scheduled via cron (*/10 * * * *)",
+        "output folder /srv/misc holds 2 dump/archive files (newest 2026-06-01)"
+      ],
+      "related": [
+        "backup:dumps:/srv/misc"
+      ],
+      "newest_output": "2026-06-01T00:00:00Z",
+      "output_files": 2
+    }
+  ],
+  "attention": [
+    {
+      "severity": "warn",
+      "area": "backups",
+      "item": "site-snapshot",
+      "message": "newest output in /srv/misc is 186 days old although the job is scheduled: the backup may be failing"
+    },
+    {
+      "severity": "warn",
+      "area": "disks",
+      "item": "/mnt/data disk",
+      "message": "filesystem is 95% full"
+    },
+    {
+      "severity": "warn",
+      "area": "images",
+      "item": "app1/worker",
+      "message": "locally built image: uncommitted changes cannot be ruled out; copy the exact image or the build context as it is"
+    },
+    {
+      "severity": "warn",
+      "area": "jobs",
+      "item": "job:cron:/etc/cron.d/backup-db:4",
+      "message": "depends on something missing on this host: command rclone"
+    },
+    {
+      "severity": "warn",
+      "area": "portainer",
+      "item": "whoami",
+      "message": "compose project is managed by Portainer; flagged for manual attention"
+    },
+    {
+      "severity": "warn",
+      "area": "redaction",
+      "item": "$.compose_projects[0].services[1].labels.org.example.checksum",
+      "message": "a value that looks like a secret was removed from the report"
+    },
+    {
+      "severity": "warn",
+      "area": "secrets",
+      "item": "/etc/systemd/system/weekly-sync.service",
+      "message": "systemd unit sets API_TOKEN inline; the value is not recorded"
+    },
+    {
+      "severity": "warn",
+      "area": "secrets",
+      "item": "/root/.config/rclone/rclone.conf",
+      "message": "credential file (rclone-config) is readable by group or others (mode 0644)"
+    },
+    {
+      "severity": "warn",
+      "area": "secrets",
+      "item": "/srv/app1/.env",
+      "message": "env file holds secret-looking variables and is world-readable"
+    },
+    {
+      "severity": "warn",
+      "area": "secrets",
+      "item": "/usr/local/bin/backup-db.sh:3",
+      "message": "inline credential (PGPASSWORD) written in a script; the value is not recorded. Prefer a protected credentials file."
+    },
+    {
+      "severity": "warn",
+      "area": "unmanaged",
+      "item": "legacy-redis",
+      "message": "docker-run: Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file."
+    },
+    {
+      "severity": "warn",
+      "area": "unmanaged",
+      "item": "npm",
+      "message": "docker-run: Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file."
+    },
+    {
+      "severity": "warn",
+      "area": "unmanaged",
+      "item": "portainer",
+      "message": "portainer-server: This is Portainer itself. Its data volume holds stack definitions and settings; migrate it deliberately (same version) or set Portainer up fresh."
+    },
+    {
+      "severity": "warn",
+      "area": "unmanaged",
+      "item": "portainer-made",
+      "message": "portainer: Created through Portainer (no Compose project). Recreate it from its settings on the new server, or move it into a compose file."
+    },
+    {
+      "severity": "info",
+      "area": "network",
+      "item": "addresses",
+      "message": "this server has 2 IPv4 and 1 IPv6 address(es); the new server will differ: DNS records, firewall rules, allow-lists and hard-coded IPs must be updated"
+    },
+    {
+      "severity": "info",
+      "area": "volumes",
+      "item": "anonymous:5430eeed859c",
+      "message": "orphaned volume: anonymous volume not used by any container (leftover of a removed container); decide whether to migrate or drop it"
+    },
+    {
+      "severity": "info",
+      "area": "volumes",
+      "item": "oldproj_cache",
+      "message": "orphaned volume: created by compose project 'oldproj', which has no containers and no compose file was found for it; decide whether to migrate or drop it"
+    }
+  ]
+}

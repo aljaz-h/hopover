@@ -1,0 +1,415 @@
+[
+ {
+  "Id": "38cb51156eae27a768bcba4445c64ac6b8ca6513d04fd52c3bd381564fdf6d25",
+  "Name": "/app1-web-1",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:4b5e57f6eb2f42b9039b3d1e13929295f231749c510cbe341cd68036d9af97e2",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z",
+   "Health": {
+    "Status": "healthy"
+   }
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {
+    "80/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "8080"
+     }
+    ]
+   }
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/srv/app1/data",
+    "Destination": "/app/data",
+    "RW": true
+   },
+   {
+    "Type": "bind",
+    "Source": "/srv/app1/config.yml",
+    "Destination": "/app/config.yml",
+    "RW": false
+   }
+  ],
+  "Config": {
+   "Image": "ghcr.io/example/web:1.2.3",
+   "Env": [
+    "PATH=/usr/bin",
+    "DB_PASSWORD=CanaryEnvSecret!77",
+    "SECRET_KEY=CanaryComposeSecret99",
+    "DB_HOST=db"
+   ],
+   "Cmd": [
+    "gunicorn",
+    "--bind",
+    "0.0.0.0:80",
+    "--token=CanaryTokenXYZ1234567"
+   ],
+   "Entrypoint": null,
+   "Labels": {
+    "com.docker.compose.project": "app1",
+    "com.docker.compose.service": "web",
+    "com.docker.compose.project.working_dir": "/srv/app1",
+    "com.docker.compose.project.config_files": "/srv/app1/docker-compose.yml,/srv/app1/docker-compose.override.yml",
+    "com.docker.compose.version": "2.29.1",
+    "com.docker.compose.depends_on": "db:service_healthy:true,worker:service_started:false",
+    "traefik.http.routers.web.rule": "Host(`example.com`)",
+    "traefik.http.middlewares.auth.basicauth.users": "admin:$apr1$CanaryLabelSecret$abcdefghijk",
+    "org.example.contact": "ops@example.com",
+    "org.example.checksum": "Zx9Qp3Lm7Vb2Nc8Tr5Yw1Kd4Hf6Gj0SaE"
+   },
+   "Healthcheck": {
+    "Test": [
+     "CMD-SHELL",
+     "curl -fsS -u admin:CanaryPw http://localhost/health"
+    ]
+   }
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "app1_default": {}
+   }
+  }
+ },
+ {
+  "Id": "19e3ab70ef60491b24fe44937740914769f497cb0cd460697157c64838a8bcec",
+  "Name": "/app1-db-1",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:7bdc25d1694ef984782a16f6f1710c1c6bc83ba7a131b515baf532bea021d011",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [
+   {
+    "Type": "volume",
+    "Name": "app1_pgdata",
+    "Source": "/var/lib/docker/volumes/app1_pgdata/_data",
+    "Destination": "/var/lib/postgresql/data",
+    "Driver": "local",
+    "RW": true
+   }
+  ],
+  "Config": {
+   "Image": "postgres:16",
+   "Env": [
+    "PATH=/usr/bin",
+    "POSTGRES_PASSWORD=CanaryComposePg99",
+    "PG_MAJOR=16",
+    "PG_VERSION=16.4-1.pgdg120+1"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {
+    "com.docker.compose.project": "app1",
+    "com.docker.compose.service": "db",
+    "com.docker.compose.project.working_dir": "/srv/app1",
+    "com.docker.compose.project.config_files": "/srv/app1/docker-compose.yml,/srv/app1/docker-compose.override.yml",
+    "com.docker.compose.version": "2.29.1"
+   },
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "app1_default": {}
+   }
+  }
+ },
+ {
+  "Id": "14dfd6fc0530765f6c52d581b06fa51a22977ba644e1fbd8c633c2e837e011d4",
+  "Name": "/app1-worker-1",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:87eba76e7f3164534045ba922e7770fb58bbd14ad732bbf5ba6f11cc56989e6e",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [],
+  "Config": {
+   "Image": "app1-worker",
+   "Env": [
+    "PATH=/usr/bin"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {
+    "com.docker.compose.project": "app1",
+    "com.docker.compose.service": "worker",
+    "com.docker.compose.project.working_dir": "/srv/app1",
+    "com.docker.compose.project.config_files": "/srv/app1/docker-compose.yml,/srv/app1/docker-compose.override.yml",
+    "com.docker.compose.version": "2.29.1",
+    "com.docker.compose.depends_on": "db:service_started:false"
+   },
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "app1_default": {}
+   }
+  }
+ },
+ {
+  "Id": "261cd7d4c0976428bcca7c8abf1e3a86952191ce41fe8639ec3b14d358265d4e",
+  "Name": "/npm",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:d79677188687e7b32b43de9d2365a1ff8ae6f1a9e3d494719be542394d99f7dd",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {
+    "80/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "80"
+     }
+    ],
+    "443/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "443"
+     }
+    ],
+    "81/tcp": [
+     {
+      "HostIp": "",
+      "HostPort": "81"
+     }
+    ]
+   }
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/srv/npm/data",
+    "Destination": "/data",
+    "RW": true
+   },
+   {
+    "Type": "bind",
+    "Source": "/srv/npm/letsencrypt",
+    "Destination": "/etc/letsencrypt",
+    "RW": true
+   }
+  ],
+  "Config": {
+   "Image": "jc21/nginx-proxy-manager:2.11.3",
+   "Env": [
+    "PATH=/usr/bin",
+    "NPM_BUILD_VERSION=2.11.3",
+    "DB_SQLITE_FILE=/data/database.sqlite"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {},
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {}
+   }
+  }
+ },
+ {
+  "Id": "5d465e31a1a41e84728e2bfd626a162a850bf131167ee2334f79e35631f8a21e",
+  "Name": "/legacy-redis",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:c49fea7425fa7f8699897a97c159c6690267d9003bb78c53fafa8fc15c325d84",
+  "State": {
+   "Status": "exited",
+   "Running": false,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "no"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [],
+  "Config": {
+   "Image": "redis:6",
+   "Env": [
+    "PATH=/usr/bin"
+   ],
+   "Cmd": [
+    "redis-server",
+    "--requirepass",
+    "CanaryRedisPass12345"
+   ],
+   "Entrypoint": null,
+   "Labels": {},
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {}
+   }
+  }
+ },
+ {
+  "Id": "9fd6c834df78bcbee635c243df87e5b6ced4c83862a48a8412d430f2b9b2d3da",
+  "Name": "/portainer",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:7f331a0764ad607cd8a54f8f1a683b50df6f2ad91ecf0e1e488f1982a97046e9",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [
+   {
+    "Type": "volume",
+    "Name": "portainer_data",
+    "Source": "/var/lib/docker/volumes/portainer_data/_data",
+    "Destination": "/data",
+    "Driver": "local",
+    "RW": true
+   },
+   {
+    "Type": "bind",
+    "Source": "/var/run/docker.sock",
+    "Destination": "/var/run/docker.sock",
+    "RW": true
+   }
+  ],
+  "Config": {
+   "Image": "portainer/portainer-ce:2.19.4",
+   "Env": [
+    "PATH=/usr/bin"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {},
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {}
+   }
+  }
+ },
+ {
+  "Id": "2c079f0f9317b338ab07dcc43812be93686502515a11282e188b58ee38e29023",
+  "Name": "/stack-whoami-1",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [],
+  "Config": {
+   "Image": "traefik/whoami:v1.10",
+   "Env": [
+    "PATH=/usr/bin"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {
+    "com.docker.compose.project": "whoami",
+    "com.docker.compose.service": "whoami",
+    "com.docker.compose.project.working_dir": "/data/compose/3",
+    "com.docker.compose.project.config_files": "/data/compose/3/docker-compose.yml",
+    "com.docker.compose.version": "2.29.1"
+   },
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {}
+   }
+  }
+ },
+ {
+  "Id": "9e4a00eef9e75f92d51e3c8591ede0c28c433661d6676814ac9f513b488e6819",
+  "Name": "/portainer-made",
+  "Created": "2026-11-01T00:00:00Z",
+  "Image": "sha256:f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
+  "State": {
+   "Status": "running",
+   "Running": true,
+   "StartedAt": "2026-11-20T08:00:00Z"
+  },
+  "HostConfig": {
+   "RestartPolicy": {
+    "Name": "unless-stopped"
+   },
+   "NetworkMode": "default",
+   "Privileged": false,
+   "PortBindings": {}
+  },
+  "Mounts": [],
+  "Config": {
+   "Image": "traefik/whoami:v1.10",
+   "Env": [
+    "PATH=/usr/bin"
+   ],
+   "Cmd": null,
+   "Entrypoint": null,
+   "Labels": {
+    "io.portainer.accesscontrol.teams": "ops"
+   },
+   "Healthcheck": null
+  },
+  "NetworkSettings": {
+   "Networks": {
+    "bridge": {}
+   }
+  }
+ }
+]

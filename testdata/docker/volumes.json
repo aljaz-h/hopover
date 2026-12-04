@@ -1,0 +1,38 @@
+[
+ {
+  "Name": "app1_pgdata",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/docker/volumes/app1_pgdata/_data",
+  "Labels": {
+   "com.docker.compose.project": "app1"
+  }
+ },
+ {
+  "Name": "portainer_data",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/docker/volumes/portainer_data/_data",
+  "Labels": null
+ },
+ {
+  "Name": "oldproj_cache",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/docker/volumes/oldproj_cache/_data",
+  "Labels": {
+   "com.docker.compose.project": "oldproj"
+  }
+ },
+ {
+  "Name": "5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/docker/volumes/5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614/_data",
+  "Labels": null
+ },
+ {
+  "Name": "stopped_data",
+  "Driver": "local",
+  "Mountpoint": "/var/lib/docker/volumes/stopped_data/_data",
+  "Labels": {
+   "com.docker.compose.project": "stopped"
+  }
+ }
+]

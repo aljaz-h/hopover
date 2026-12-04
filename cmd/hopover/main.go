@@ -1,0 +1,133 @@
+// Command hopover scans a server and reports what has to move to a new one.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/aljaz-h/hopover/internal/collect"
+	"github.com/aljaz-h/hopover/internal/host"
+	"github.com/aljaz-h/hopover/internal/redact"
+	"github.com/aljaz-h/hopover/internal/render"
+	"github.com/aljaz-h/hopover/internal/report"
+	"github.com/aljaz-h/hopover/internal/scan"
+)
+
+var version = "0.1.0-dev"
+
+const usage = `Hopover %s: makes moving from one VPS to another easy.
+
+Usage:
+  hopover scan [flags]    read-only scan of this server; prints a summary and writes a JSON report
+  hopover allowlist       print every command the scan is allowed to run
+  hopover version
+
+Run "hopover scan -h" for the scan flags.
+`
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, usage, version)
+		return 1
+	}
+	switch args[0] {
+	case "scan":
+		return scanCmd(args[1:], stdout, stderr)
+	case "allowlist":
+		for _, l := range host.Allowed() {
+			fmt.Fprintln(stdout, l)
+		}
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, "hopover", version)
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprintf(stdout, usage, version)
+		return 0
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
+	fmt.Fprintf(stderr, usage, version)
+	return 1
+}
+
+func scanCmd(args []string, stdout, stderr io.Writer) int {
+	d := collect.DefaultOptions()
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", "/", "scan this directory as if it were the server's root; when not '/', NO commands are run (files only)")
+	out := fs.String("out", "hopover-report.json", "JSON report path ('-' = do not write a file)")
+	format := fs.String("format", "text", "what to print on stdout: text or json")
+	noSizes := fs.Bool("no-sizes", false, "skip disk usage measurement (du) of volumes and mounts")
+	verbose := fs.Bool("verbose", false, "log every command and skipped item to stderr (secrets scrubbed)")
+	maxDepth := fs.Int("max-depth", d.MaxDepth, "directory depth limit when searching")
+	maxEntries := fs.Int("max-entries", d.MaxEntries, "entries visited per search root before giving up on it")
+	maxFile := fs.Int64("max-file-bytes", d.MaxFileBytes, "largest script/config file that is read")
+	timeout := fs.Duration("size-timeout", d.SizeTimeout, "time limit for measuring one path")
+	var dirs multi
+	fs.Var(&dirs, "compose-dir", "extra directory to search for Compose projects (repeatable); default search roots: "+strings.Join(d.SearchRoots, " "))
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if *format != "text" && *format != "json" {
+		fmt.Fprintln(stderr, "--format must be text or json")
+		return 1
+	}
+	d.NoSizes, d.MaxDepth, d.MaxEntries, d.MaxFileBytes, d.SizeTimeout = *noSizes, *maxDepth, *maxEntries, *maxFile, *timeout
+
+	logf := func(format string, a ...any) {}
+	if *verbose {
+		logf = func(format string, a ...any) { fmt.Fprintf(stderr, "hopover: "+format+"\n", a...) }
+	}
+	if *root == "/" && os.Geteuid() != 0 {
+		fmt.Fprintln(stderr, "hopover: not running as root: some sections will be marked partial (Docker volumes, other users' crontabs, process names)")
+	}
+	if *root == "/" {
+		fmt.Fprintln(stderr, "hopover: read-only scan of this server (see 'hopover allowlist' for the exact commands it may run)")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	rep, err := scan.Run(ctx, scan.Options{
+		Root: *root, Collect: d, ComposeDirs: dirs, Version: version, Logf: logf,
+		Runner: host.ExecRunner{Timeout: 60 * time.Second, Scrub: redact.Text, Logf: logf},
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "hopover: scan failed: %v\n", err)
+		return 1
+	}
+	if *out != "-" {
+		if err := report.Write(*out, rep); err != nil {
+			fmt.Fprintf(stderr, "hopover: cannot write report: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stderr, "hopover: report written to %s (mode 0600; it contains paths, names and IPs, but no secret values)\n", *out)
+	}
+	if *format == "json" {
+		b, _ := report.JSON(rep)
+		stdout.Write(append(b, '\n'))
+	} else {
+		render.Text(stdout, rep, 40)
+	}
+	if len(rep.Scan.Partial) > 0 {
+		return 2
+	}
+	return 0
+}

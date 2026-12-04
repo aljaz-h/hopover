@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly sync
+
+[Service]
+Type=oneshot
+User=root
+Environment=API_TOKEN=CanaryUnitToken1234567890
+EnvironmentFile=-/etc/default/sync
+ExecStart=/usr/bin/rsync -a /srv/app1/data/ /mnt/backups/app1-data/

@@ -1,0 +1,108 @@
+Hopover scan: sample-vps (Ubuntu 22.04.4 LTS, amd64)
+Generated 2026-12-04T12:00:00Z · live system · tool test
+
+
+Network
+-------
+  ipv4  10.0.0.2/32  (private, ens10)
+  ipv4  203.0.113.10/24  (public, eth0)
+  ipv6  2001:db8::10/64  (public, eth0)
+  listening ports: 6 (4 reachable from outside the host)
+  disk /: 28.9 GiB used of 39.1 GiB, 10.2 GiB free
+  disk /mnt/data disk: 88.5 GiB used of 93.1 GiB, 4.7 GiB free
+  docker 27.3.1, compose 2.29.1
+
+Compose projects (3)
+--------------------
+  app1     running  3 services  2.0 MiB  compose    /srv/app1
+  stopped  stopped  1 services  2.0 MiB  compose    /srv/stopped
+  whoami   running  1 services  ?        portainer  /data/compose/3
+  ! app1/worker: locally built image (uncommitted changes cannot be ruled out)
+  ! app1: Variant compose file present but not part of the active set: /srv/app1/docker-compose.prod.yml. When the project is stopped, Hopover cannot tell which variant you use.
+  ! whoami: Managed by Portainer: stack files and variables live in Portainer's data volume. Recreate the stack in Portainer on the new server, or migrate Portainer's data; Hopover does not move it automatically.
+
+Containers needing manual attention (4)
+---------------------------------------
+  legacy-redis  [docker-run, exited]  image redis:6
+  npm  [docker-run, running]  image jc21/nginx-proxy-manager:2.11.3
+  portainer  [portainer-server, running]  image portainer/portainer-ce:2.19.4
+  portainer-made  [portainer, running]  image traefik/whoami:v1.10
+
+Volumes and networks
+--------------------
+  5 volumes, 2 orphaned (2.0 MiB)
+  2 user networks, 1 not created by a compose project
+
+Databases and Nginx Proxy Manager
+---------------------------------
+  PostgreSQL 16  container  postgres:app1/db  data 1.0 MiB  (dump-restore)
+  SQLite  /srv/app1/data/app.db  4.0 KiB +2 wal/shm/journal  (copy-after-stop)
+  SQLite  /srv/misc/host-app.sqlite3  4.0 KiB  (copy-after-stop)
+  SQLite  /srv/npm/data/database.sqlite  4.0 KiB  (copy-after-stop)
+  Nginx Proxy Manager 2.11.3  db sqlite  2 proxy host files, 2 certificates  data 2.0 MiB
+
+Scheduled jobs (5 cron, 1 systemd timers; 4 stock jobs ignored)
+---------------------------------------------------------------
+  0 3 * * *  /usr/local/bin/backup-db.sh >> /var/log/backup-db.log 2>&1  (/etc/cron.d/backup-db:4)
+  @daily  /etc/cron.daily/site-snapshot  (/etc/cron.daily/site-snapshot)
+  30 4 * * 0  /usr/local/bin/cleanup-tmp.sh  (/etc/crontab:6)
+  */10 * * * *  tar -czf /srv/misc/site.tar.gz /var/www/site  (/var/spool/cron/crontabs/deploy:1)
+  @reboot  /srv/app1/bin/warmup.sh  (/var/spool/cron/crontabs/deploy:2)
+  OnCalendar=Sun 02:00  /usr/bin/rsync -a /srv/app1/data/ /mnt/backups/app1-data/  (/etc/systemd/system/weekly-sync.timer)
+
+Backups detected (8)
+--------------------
+  [high  ] dump-folder  backups
+             - 3 dump/archive files (.gz), newest 2026-11-30
+             - folder name looks like a backup location
+             - 3 file names contain dates
+             - a scheduled job or script writes here
+  [high  ] dump-folder  misc
+             - 2 dump/archive files (.gz), newest 2026-06-01
+             - a scheduled job or script writes here
+  [high  ] job  backup-db.sh
+             - runs pg_dump, rclone
+             - scheduled via cron (0 3 * * *)
+             - job, script or timer name looks like a backup
+             - destination b2:mybucket/db looks like a backup location
+             - output name contains the date
+  [high  ] job  site-snapshot
+             - runs tar
+             - scheduled via cron (@daily)
+             - job, script or timer name looks like a backup
+             - output name contains the date
+             - output folder /srv/misc holds 2 dump/archive files (newest 2026-06-01)
+  [high  ] job  weekly-sync.timer
+             - runs rsync
+             - scheduled via systemd-timer (OnCalendar=Sun 02:00)
+             - destination /mnt/backups/app1-data/ looks like a backup location
+  [high  ] repository  restic repository
+             - directory structure matches a restic repository
+  [medium] script  pg-backup-all.sh
+             - uses pg_dumpall
+             - no cron job or timer runs this script
+             - name or path looks like a backup
+             - destination /srv/backups/all-$(date +%F).sql looks like a backup location
+             - output name contains the date
+             - output folder /srv/backups holds dump/archive files
+  + 1 low-confidence finding(s), listed with reasons in the JSON report
+
+Needs attention (17)
+--------------------
+  ! [backups] site-snapshot: newest output in /srv/misc is 186 days old although the job is scheduled: the backup may be failing
+  ! [disks] /mnt/data disk: filesystem is 95% full
+  ! [images] app1/worker: locally built image: uncommitted changes cannot be ruled out; copy the exact image or the build context as it is
+  ! [jobs] job:cron:/etc/cron.d/backup-db:4: depends on something missing on this host: command rclone
+  ! [portainer] whoami: compose project is managed by Portainer; flagged for manual attention
+  ! [redaction] $.compose_projects[0].services[1].labels.org.example.checksum: a value that looks like a secret was removed from the report
+  ! [secrets] /etc/systemd/system/weekly-sync.service: systemd unit sets API_TOKEN inline; the value is not recorded
+  ! [secrets] /root/.config/rclone/rclone.conf: credential file (rclone-config) is readable by group or others (mode 0644)
+  ! [secrets] /srv/app1/.env: env file holds secret-looking variables and is world-readable
+  ! [secrets] /usr/local/bin/backup-db.sh:3: inline credential (PGPASSWORD) written in a script; the value is not recorded. Prefer a protected credentials file.
+  ! [unmanaged] legacy-redis: docker-run: Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file.
+  ! [unmanaged] npm: docker-run: Started with plain docker run (no Compose project). Hopover cannot recreate it automatically: review mounts, ports, env names and restart policy below and recreate it by hand or write a compose file.
+  ! [unmanaged] portainer: portainer-server: This is Portainer itself. Its data volume holds stack definitions and settings; migrate it deliberately (same version) or set Portainer up fresh.
+  ! [unmanaged] portainer-made: portainer: Created through Portainer (no Compose project). Recreate it from its settings on the new server, or move it into a compose file.
+  i [network] addresses: this server has 2 IPv4 and 1 IPv6 address(es); the new server will differ: DNS records, firewall rules, allow-lists and hard-coded IPs must be updated
+  i [volumes] anonymous:5430eeed859c: orphaned volume: anonymous volume not used by any container (leftover of a removed container); decide whether to migrate or drop it
+  i [volumes] oldproj_cache: orphaned volume: created by compose project 'oldproj', which has no containers and no compose file was found for it; decide whether to migrate or drop it

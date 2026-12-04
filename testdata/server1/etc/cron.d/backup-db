@@ -1,0 +1,4 @@
+# nightly database backup
+MAILTO=admin@example.com
+DB_TOKEN_FILE=/root/.token
+0 3 * * * root /usr/local/bin/backup-db.sh >> /var/log/backup-db.log 2>&1
