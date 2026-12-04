@@ -3,8 +3,10 @@
 Hopover scans an old Ubuntu/Debian (x86-64) VPS, shows what has to move, and
 (in later milestones) generates a resumable migration script.
 
-**Status: milestone 1 only.** `hopover scan` is read-only: it prints a summary
-and writes a JSON report. Nothing is migrated, stopped, changed or deleted.
+**Status: milestones 1 and 2.** `hopover scan` is read-only: it prints a summary
+and writes a JSON report. `hopover select` serves a localhost-only page where
+you choose what to move and see warnings. Nothing is migrated, stopped,
+changed or deleted.
 
 ## Build and test
 
@@ -33,6 +35,27 @@ Flags: `--root`, `--out` (default `hopover-report.json`, `-` = no file),
 
 Exit codes: `0` complete, `1` error, `2` partial (some sections could not be
 collected; see `scan.partial` in the report).
+
+## Choosing what to move (milestone 2)
+
+```bash
+./hopover select --report report.json --out hopover-selection.json
+# from your own computer:
+ssh -L 8484:127.0.0.1:8484 user@old-server   # then open http://127.0.0.1:8484/
+```
+
+The page lists projects, databases, Nginx Proxy Manager, volumes, jobs and
+backups with sensible defaults (orphaned volumes, low-confidence backups and
+manual containers start unselected). Warnings update as you tick items:
+missing volumes or databases, unselected dependents, local builds
+(uncommitted changes cannot be ruled out), orphaned volumes, credentials you
+must supply, Portainer stacks, unpinned image versions. A warning can offer a
+"Select ..." button that adds what is missing. Errors block saving.
+
+Safety: it listens on loopback only (any other `--addr` is refused), checks the
+Host and Origin headers, requires a random per-run token on every POST, sends
+a strict CSP, renders report data as text only, and writes only the selection
+file (mode 0600, symlinks refused). It never touches the server it describes.
 
 ## What it reports
 

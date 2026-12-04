@@ -27,10 +27,11 @@ const usage = `Hopover %s: makes moving from one VPS to another easy.
 
 Usage:
   hopover scan [flags]    read-only scan of this server; prints a summary and writes a JSON report
+  hopover select [flags]  choose what to move in a browser page on localhost; writes a selection file
   hopover allowlist       print every command the scan is allowed to run
   hopover version
 
-Run "hopover scan -h" for the scan flags.
+Run "hopover scan -h" or "hopover select -h" for the flags.
 `
 
 type multi []string
@@ -48,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "scan":
 		return scanCmd(args[1:], stdout, stderr)
+	case "select":
+		return selectCmd(args[1:], stdout, stderr)
 	case "allowlist":
 		for _, l := range host.Allowed() {
 			fmt.Fprintln(stdout, l)
