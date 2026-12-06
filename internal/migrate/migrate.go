@@ -304,6 +304,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  :")
 	p("}")
 	p("step_cut_stop_apps() {")
+	p("  downtime_start")
 	p("  : >>\"$STATE/stopped-containers\"")
 	for _, c := range g.stopList(false) {
 		p("  old_root %s || die %s", q("docker stop -t 30 "+q(c)), q("could not stop "+c+" on the old server"))
@@ -320,6 +321,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 		p("}")
 	}
 	p("step_cut_stop_db() {")
+	p("  downtime_start")
 	for _, c := range g.stopList(true) {
 		p("  old_root %s || die %s", q("docker stop -t 60 "+q(c)), q("could not stop "+c+" on the old server"))
 		p("  echo %s >>\"$STATE/stopped-containers\"", q(c))
@@ -401,6 +403,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE '(^|:)81$' && ! ss -H -ltn | awk '{print $4}' | grep -E '(^|:)81$' | grep -qE '^(127\\.0\\.0\\.1|\\[::1\\]):'; then warn 'port 81 (a web admin UI) listens on all interfaces; bind it to localhost (milestone 4 handles config changes with your approval)'; fi")
 	p("  [ \"$bad\" = 0 ] || die 'verification found problems (see warnings above)'")
 	p("  log 'verification passed'")
+	p("  downtime_end")
 	p("}")
 	p("")
 
@@ -419,7 +422,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("}")
 	p("phase_cutover() {")
 	p("  setup_ssh; pin_host_key")
-	p("  confirm \"CUTOVER: this stops the selected containers and disables the selected jobs on $OLD_HOST. Nothing is deleted there; rollback-old undoes it.\"")
+	p("  confirm \"CUTOVER: this stops the selected containers and disables the selected jobs on $OLD_HOST. Nothing is deleted there; rollback-old undoes it.\" cutover")
 	rs("cutover", "cut-disable-jobs", "disable selected jobs on the old server", "step_cut_disable_jobs")
 	rs("cutover", "cut-stop-apps", "stop selected app containers on the old server", "step_cut_stop_apps")
 	for i := range pgs {
@@ -430,7 +433,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  phase_start")
 	p("}")
 	p("phase_start() {")
-	p("  confirm 'START: copies run here now. Until DNS moves they can talk to live external services (mail, webhooks, payment APIs). Continue?'")
+	p("  confirm 'START: copies run here now. Until DNS moves they can talk to live external services (mail, webhooks, payment APIs). Continue?' start")
 	for i := range pgs {
 		rs("start", fmt.Sprintf("start-restore-pg%d", i+1), fmt.Sprintf("restore PostgreSQL %d", i+1), fmt.Sprintf("step_start_restore_pg%d", i+1))
 	}
@@ -475,7 +478,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 		p("  %s", j.restoreCmd(i))
 	}
 	p("  # Forget the cutover and start steps so a second cutover dumps, copies and restores afresh.")
-	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\"")
+	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\" \"$STATE/downtime-start\" \"$STATE/downtime-end\"")
 	p("  log 'old server restored and the copies here are stopped. Nothing points at this server yet.'")
 	p("}")
 	p("")

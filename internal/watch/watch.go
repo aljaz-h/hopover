@@ -1,33 +1,30 @@
-// Package watch serves a read-only, localhost-only page that shows the live
-// progress of a generated migration script and the state of the paired old
-// server. It reads the script's state directory and may run exactly one fixed,
-// read-only command on the old server through the script's pinned SSH wrapper.
-// It has no way to start, stop or change anything.
+// Package watch serves the page on the NEW server: live progress of a generated migration
+// script, the config review, the cutover approval and the finish view. It sits behind the
+// same one-time link, session and CSRF protection as the selection page.
+//
+// What it can do is deliberately small: read the script's state directory, run exactly one
+// fixed read-only command on the old server through the script's pinned SSH wrapper, answer
+// one of the script's two questions (cutover, start) for that exact run, and, when set up,
+// plan/apply/undo config changes through internal/review. It cannot start, stop, pause or
+// roll back a migration.
 package watch
 
 import (
 	"bufio"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/aljaz-h/hopover/internal/redact"
-	"github.com/aljaz-h/hopover/internal/ui"
 )
-
-//go:embed index.html
-var page string
 
 type Step struct {
 	ID       string `json:"id"`
@@ -68,56 +65,26 @@ type Progress struct {
 	Transfer *Transfer `json:"transfer,omitempty"`
 	Log      []string  `json:"log"`
 	Old      OldServer `json:"old"`
+
+	Host     string    `json:"host"`
+	Script   string    `json:"script,omitempty"`
+	Approval *Approval `json:"approval,omitempty"`
+	Verified bool      `json:"verified"`
+	Downtime *Downtime `json:"downtime,omitempty"`
 }
 
-// Server reads one state directory.
-type Server struct {
-	state string
-
-	mu      sync.Mutex
-	oldAt   time.Time
-	oldInfo OldServer
+// Approval is a question the running script is waiting for the person to answer.
+type Approval struct {
+	RunID string `json:"run_id"`
+	ID    string `json:"id"` // cutover | start
+	Word  string `json:"word"`
+	At    string `json:"at"`
 }
 
-func New(state string) (*Server, error) {
-	fi, err := os.Stat(state)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() {
-		return nil, os.ErrInvalid
-	}
-	return &Server{state: state}, nil
-}
-
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" || !readOnly(w, r) {
-			if r.URL.Path != "/" {
-				http.NotFound(w, r)
-			}
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, page)
-	})
-	mux.HandleFunc("/api/progress", func(w http.ResponseWriter, r *http.Request) {
-		if !readOnly(w, r) {
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(s.Progress())
-	})
-	return ui.Guard(mux)
-}
-
-func readOnly(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "read-only", http.StatusMethodNotAllowed)
-		return false
-	}
-	return true
+// Downtime is measured by the script on this server's clock, from just before the first old
+// app was stopped to the moment verification passed. It exists only for a verified run.
+type Downtime struct {
+	Ms int64 `json:"ms"`
 }
 
 // tail reads at most max bytes from the end of a regular file without
@@ -247,7 +214,37 @@ func (s *Server) Progress() Progress {
 		}
 	}
 	p.Old = s.oldServer()
+	p.Host, _ = os.Hostname()
+	if sc := s.pairing().Script; sc != "" {
+		p.Script = sc
+	}
+	if i, ok := idx["verify"]; ok && p.Steps[i].Status == "done" {
+		p.Verified = true
+		p.Downtime = s.downtime()
+	}
+	if p.Running {
+		if req, ok := s.approvalRequest(); ok {
+			p.Approval = &Approval{RunID: req.RunID, ID: req.ID, Word: approvalWords[req.ID], At: req.At}
+		}
+	}
 	return p
+}
+
+func (s *Server) downtime() *Downtime {
+	rd := func(f string) (int64, bool) {
+		b, err := tail(filepath.Join(s.state, f), 32)
+		if err != nil {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		return n, err == nil && n > 0
+	}
+	a, ok1 := rd("downtime-start")
+	b, ok2 := rd("downtime-end")
+	if !ok1 || !ok2 || b < a {
+		return nil
+	}
+	return &Downtime{Ms: b - a}
 }
 
 func (s *Server) running() bool {
@@ -265,6 +262,7 @@ func (s *Server) running() bool {
 type pairing struct {
 	OldSudo int    `json:"old_sudo"`
 	Log     string `json:"log"`
+	Script  string `json:"script"`
 }
 
 func (s *Server) pairing() pairing {

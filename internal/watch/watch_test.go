@@ -169,30 +169,6 @@ func do(s *Server, method, path, host string) *httptest.ResponseRecorder {
 	return w
 }
 
-func TestHTTPIsReadOnlyAndLocal(t *testing.T) {
-	_, s := state(t)
-	if w := do(s, "GET", "/api/progress", "127.0.0.1:8585"); w.Code != 200 || !strings.Contains(w.Body.String(), `"steps"`) {
-		t.Errorf("%d %s", w.Code, w.Body)
-	}
-	for _, m := range []string{"POST", "PUT", "DELETE", "PATCH"} {
-		for _, p := range []string{"/", "/api/progress", "/api/start", "/api/stop"} {
-			if w := do(s, m, p, "127.0.0.1:1"); w.Code == 200 {
-				t.Errorf("%s %s answered 200", m, p)
-			}
-		}
-	}
-	if do(s, "GET", "/api/progress", "evil.example").Code != 403 {
-		t.Error("foreign Host header accepted")
-	}
-	if do(s, "GET", "/nope", "localhost:1").Code != 404 {
-		t.Error("unknown path")
-	}
-	page := do(s, "GET", "/", "localhost:1").Body.String()
-	if strings.Contains(page, "innerHTML") || strings.Contains(page, "http://") && strings.Contains(page, "src=") {
-		t.Error("page must render text only and load nothing external")
-	}
-}
-
 func TestNewNeedsDirectory(t *testing.T) {
 	if _, err := New(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("missing state dir accepted")

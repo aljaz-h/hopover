@@ -187,6 +187,9 @@ func applyFile(root, hostPath string, changes []Change) (*AppliedFile, error) {
 		lines[c.Line-1] = after
 	}
 	out := []byte(strings.Join(lines, "\n"))
+	if err := checkYAMLStillParses(hostPath, orig, out); err != nil {
+		return nil, err
+	}
 
 	backup := real + ".hopover-bak"
 	bf, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, fi.Mode().Perm())
@@ -356,6 +359,9 @@ func Undo(root string, api NPM, appliedFile string) ([]string, []error) {
 		done = append(done, c.ID)
 	}
 	sort.Strings(done)
+	if len(errs) == 0 {
+		os.Remove(appliedFile) // everything is back: the record would only mislead a second undo
+	}
 	return done, errs
 }
 

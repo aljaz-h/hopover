@@ -47,7 +47,7 @@ init_state() {
   chmod 700 "$STATE" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
   : >>"$LOG"; chmod 600 "$LOG" 2>/dev/null || true
   steps_manifest >"$STATE/steps.tsv"
-  printf '{"old_sudo":%s,"log":"%s"}\n' "$OLD_SUDO" "$LOG" >"$STATE/pairing.json"
+  printf '{"old_sudo":%s,"log":"%s","script":"%s"}\n' "$OLD_SUDO" "$LOG" "$(printf '%s' "$0" | tr -cd 'A-Za-z0-9_./-')" >"$STATE/pairing.json"
 }
 
 # One run at a time: a second cutover started by mistake must not stop anything twice.
@@ -58,7 +58,12 @@ acquire_run() {
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another run of this script is active (pid $pid). If you are sure it is not, delete $STATE/run.pid"; fi
   fi
   echo "$$" >"$STATE/run.pid"
-  trap 'rm -f "$STATE/run.pid"' EXIT
+  RUN_ID="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  mkdir -p "$STATE/approvals"; chmod 700 "$STATE/approvals"
+  find "$STATE/approvals" -type f -delete 2>/dev/null || true
+  rm -f "$STATE/approval-request.json"
+  printf '%s\n' "$RUN_ID" >"$STATE/run.id"
+  trap 'rm -f "$STATE/run.pid" "$STATE/run.id" "$STATE/approval-request.json"' EXIT
 }
 
 # run_step ID DESCRIPTION FUNCTION: runs once, then is skipped on re-runs.
@@ -75,11 +80,46 @@ run_step() {
   log "done   $id"
 }
 
+# confirm TEXT [ID]: asks in the terminal. For the questions that name an ID (cutover, start) the
+# page may answer too: the request carries this run's ID and a fresh code for this one question;
+# only a file for exactly that run, question and code counts, and it is removed when used.
 confirm() {
   [ "$ASSUME_YES" = 1 ] && return 0
-  local ans; printf '%s\nType "yes" to continue: ' "$1" >&2
-  read -r ans || die "no answer; aborting"
+  local ans="" rc nonce af req="$STATE/approval-request.json" id="${2:-}"
+  printf '%s\nType "yes" to continue: ' "$1" >&2
+  if [ -n "$id" ] && [ -n "${RUN_ID:-}" ]; then
+    nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '{"run_id":"%s","id":"%s","nonce":"%s","at":"%s"}\n' "$RUN_ID" "$id" "$nonce" "$(date -u +%FT%TZ)" >"$req.part" && mv "$req.part" "$req"
+    af="$STATE/approvals/$RUN_ID.$id"
+    while :; do
+      IFS= read -r -t 1 ans && break
+      rc=$?
+      if [ "$rc" -le 128 ]; then rm -f "$req"; die "no answer; aborting"; fi
+      if [ -f "$af" ] && [ ! -L "$af" ] && [ -O "$af" ] && [ "$(cat "$af" 2>/dev/null)" = "approved $RUN_ID $id $nonce" ]; then
+        rm -f "$af" "$req"; event approved "$id" "page"; printf 'approved from the page\n' >&2; log "approved from the page: $id"; return 0
+      fi
+    done
+    rm -f "$req"
+  else
+    read -r ans || die "no answer; aborting"
+  fi
   [ "$ans" = "yes" ] || die "aborted by user; nothing was changed by this phase"
+  [ -z "$id" ] || event approved "$id" "terminal"
+}
+
+# Downtime is measured on this server's clock only: from just before the first old app is stopped
+# (written once, so a resumed run keeps it) to the moment verification passes (also once).
+now_ms() { date +%s%3N; }
+downtime_start() {
+  [ -s "$STATE/downtime-start" ] && return 0
+  now_ms >"$STATE/downtime-start.part" && mv "$STATE/downtime-start.part" "$STATE/downtime-start"
+  event mark downtime-start "$(cat "$STATE/downtime-start")"
+}
+downtime_end() {
+  [ -s "$STATE/downtime-start" ] || return 0
+  [ -s "$STATE/downtime-end" ] && return 0
+  now_ms >"$STATE/downtime-end.part" && mv "$STATE/downtime-end.part" "$STATE/downtime-end"
+  event mark downtime-end "$(cat "$STATE/downtime-end")"
 }
 
 # ---- SSH to the old server (temporary access, host key pinned) ---------------

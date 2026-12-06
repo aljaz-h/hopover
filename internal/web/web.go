@@ -137,6 +137,12 @@ func Shell() []byte {
 	return b
 }
 
+// RunShell returns the HTML shell of the page on the new server (review, progress, finish).
+func RunShell() []byte {
+	b, _ := assets.ReadFile("assets/run.html")
+	return b
+}
+
 // JSON writes v as JSON with the given status.
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

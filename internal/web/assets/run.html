@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hopover: the new server</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/run.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="brand" aria-label="Hopover">
+    <img src="/assets/favicon.svg" width="32" height="32" alt="">
+    <span>Hopover</span>
+  </div>
+  <nav aria-label="Migration steps">
+    <ol class="steps">
+      <li><span class="step done" aria-disabled="true"><span class="n" aria-hidden="true">✓</span><span class="t">Scan &amp; select<small>Old server<span class="sr-only">, done</span></small></span></span></li>
+      <li><span class="step off" id="nav-pre" aria-disabled="true"><span class="n" aria-hidden="true">2</span><span class="t">Pre-flight<small>New server<span class="sr-only" id="nav-pre-sr">, shown under Migrate</span></small></span></span></li>
+      <li><a class="step" id="nav-review" href="#review"><span class="n" aria-hidden="true">3</span><span class="t">Review<small>New server</small></span></a></li>
+      <li><a class="step" id="nav-progress" href="#progress"><span class="n" aria-hidden="true">4</span><span class="t">Migrate<small>New server</small></span></a></li>
+      <li><a class="step" id="nav-finish" href="#finish"><span class="n" aria-hidden="true">5</span><span class="t">Finish<small>New server</small></span></a></li>
+    </ol>
+  </nav>
+  <div class="hostchip" id="hostchip" hidden></div>
+</header>
+<div id="banners"></div>
+<main id="main" tabindex="-1">
+  <div id="app" aria-busy="true">
+    <section class="panel skeleton" aria-label="Loading">
+      <p class="muted">Reading the state of the migration…</p>
+      <div class="sk l1"></div><div class="sk l2"></div><div class="sk l3"></div>
+    </section>
+  </div>
+</main>
+<footer class="foot">
+  <span>Hopover runs only on this machine. Fonts: Poppins and JetBrains Mono (SIL Open Font License), bundled.</span>
+</footer>
+<div id="live" class="sr-only" role="status" aria-live="polite"></div>
+<div id="modal-root"></div>
+<noscript><p class="panel">Hopover needs JavaScript for this page. It loads nothing from outside this machine.</p></noscript>
+</body>
+</html>

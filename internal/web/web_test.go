@@ -218,10 +218,19 @@ func TestAssetsEmbeddedAndNoExternalReferences(t *testing.T) {
 	if code, _, _ := get("/assets/fonts/"); code == 200 {
 		t.Error("directory listing served")
 	}
-	sh := string(Shell())
-	for _, bad := range []string{"http://", "https://", "<style", " style=", "onclick=", "<script>"} {
-		if strings.Contains(sh, bad) {
-			t.Errorf("shell contains %q (needs CSP-safe, local-only markup)", bad)
+	for _, sh := range []string{string(Shell()), string(RunShell())} {
+		for _, bad := range []string{"http://", "https://", "<style", " style=", "onclick=", "<script>"} {
+			if strings.Contains(sh, bad) {
+				t.Errorf("shell contains %q (needs CSP-safe, local-only markup)", bad)
+			}
+		}
+	}
+	for _, f := range []string{"run.js", "app.js"} {
+		b, _ := assets.ReadFile("assets/" + f)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "http://", "https://", "setAttribute('style'", ".style.cssText"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s contains %q", f, bad)
+			}
 		}
 	}
 }

@@ -74,7 +74,7 @@ exit 0
 `)
 	w("ssh", fakeCommon+`
 # a real ssh reads (and so steals) the caller's stdin, e.g. inside a while-read loop
-cat >/dev/null 2>&1
+[ -n "$HARNESS_NODRAIN" ] || cat >/dev/null 2>&1
 cmd="${@: -1}"
 case "$cmd" in
   *pg_dumpall*) printf -- '--\n-- PostgreSQL database cluster dump\n--\nCREATE DATABASE app;\n--\n-- PostgreSQL database cluster dump complete\n--\n';;
