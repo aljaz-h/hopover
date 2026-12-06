@@ -40,7 +40,7 @@ flowchart LR
 | Generate | `hopover generate` | Writes `migrate.sh`. Contacts no server. |
 | Migrate | `./migrate.sh …` on the new server | Yes, as listed [below](#running-the-migration-script). |
 | Review | `hopover review plan / apply / undo` | Only the changes you approve one by one. |
-| Watch | `hopover watch` | No. Read-only progress page. |
+| Migration page | `hopover watch` | Yes, on the new server only: review changes you confirm, and approves the cutover/start questions. |
 
 ## Quick start
 
@@ -230,17 +230,28 @@ shown as MANUAL and never applied. NPM credentials come from a mode-600 file or
 `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never the command line; the API URL
 must be loopback.
 
-## Watching progress
+## The migration page (`hopover watch`)
 
 ```bash
-sudo ./hopover watch      # from your computer: ssh -L 8585:127.0.0.1:8585 root@NEW
+sudo ./hopover watch --report hopover-report.json --selection hopover-selection.json \
+     --new-ipv4 NEW_IP --old-ip OLD_IP     # from your computer: ssh -L 8585:127.0.0.1:8585 root@NEW
 ```
 
-`http://127.0.0.1:8585/` shows each step as pending, running, done or failed
-(with rsync percentage, speed and time left), a log tail, and the old server's
-container states. It is read-only with no POST routes; the only command it runs
-on the old server is the fixed `docker ps -a` through the script's pinned SSH
-wrapper. It is not yet on the new design or login.
+It prints a one-time link (press Enter for a new one). The page runs only on the new
+server, behind the same session, CSRF, CSP and Host/Origin checks as the selection page.
+
+- **Review** (screen 3): before/after cards for every old address or domain found in the copied
+  config. Nothing changes until you confirm. "Edit first" changes only the replacement text,
+  refuses lines with secrets and YAML that would stop parsing. Undo restores the backups.
+  Changes can be applied only after the cutover's final copy, which would overwrite them.
+  The DNS check is off until you switch it on and looks up only the names in the plan.
+- **Migrate** (screen 4): each step, rsync progress, a redacted log tail, the old server's containers.
+  When the script asks for the cutover or start answer, the page offers a second confirmation
+  (type the word). The approval is tied to this run and this question, works once, and the
+  terminal answer keeps working. Rollback and enable-jobs are terminal-only.
+- **Finish** (screen 5): downtime measured on the new server's clock from just before the first old
+  app is stopped until verification passes (no figure if it fails), what is left for you, and the
+  rollback command.
 
 ## Rehearsal
 

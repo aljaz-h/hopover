@@ -180,3 +180,18 @@ func TestNewNeedsDirectory(t *testing.T) {
 	}
 	_ = http.StatusOK
 }
+
+func TestRollbackResetsStepsInTheEventLog(t *testing.T) {
+	d, s := state(t)
+	ev := "2026-01-01T10:00:00Z\tstart\tverify\tv\n2026-01-01T10:00:09Z\tdone\tverify\t\n2026-01-01T10:01:00Z\tstart\tcut-stop-apps\tx\n2026-01-01T10:01:05Z\tdone\tcut-stop-apps\t\n"
+	os.WriteFile(filepath.Join(d, "events.log"), []byte(ev), 0o600)
+	if p := s.Progress(); !p.Verified {
+		t.Fatal("setup: verified")
+	}
+	os.WriteFile(filepath.Join(d, "events.log"), []byte(ev+"2026-01-01T11:00:00Z\treset\tverify\t\n2026-01-01T11:00:00Z\treset\tcut-stop-apps\t\n"), 0o600)
+	p := s.Progress()
+	m := stepMap(p)
+	if p.Verified || p.Downtime != nil || m["verify"].Status != "pending" || m["cut-stop-apps"].Status != "pending" {
+		t.Errorf("after a rollback: %+v %+v", p.Verified, m)
+	}
+}

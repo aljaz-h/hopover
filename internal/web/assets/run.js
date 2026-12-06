@@ -137,6 +137,7 @@ function render(focus) {
   else if (S.view === 'finish') view = finishView();
   else view = progressView();
   app.replaceChildren(view);
+  updateApplyBar();
   document.title = 'Hopover: ' + ({ review: 'review config', progress: 'migrate', finish: 'finish' })[S.view];
   if (focus) $('#main').focus({ preventScroll: true });
 }
@@ -302,7 +303,8 @@ function changeCard(c) {
     : [h('span', { text: 'Nginx Proxy Manager · ' + (c.npm_kind || '').replace('-', ' ') + ' · ' }), h('strong', { text: c.name }), h('span', { class: 'muted mono', text: ' · ' + c.field })];
   const editing = S.editing.has(c.id);
   const cur = S.edits[c.id] != null ? S.edits[c.id] : c.after;
-  const box = c.applicable && !c.applied
+  const blocked = !!(S.rev && S.rev.apply_blocked);
+  const box = c.applicable && !c.applied && !blocked
     ? h('input', { type: 'checkbox', 'aria-label': 'Apply change ' + c.id, checked, onchange: (e) => { if (e.target.checked) S.sel.add(c.id); else S.sel.delete(c.id); updateApplyBar(); } })
     : h('span', { class: 'nobox', 'aria-hidden': 'true' });
   const edit = editing ? h('div', { class: 'editbox' },
@@ -318,7 +320,7 @@ function changeCard(c) {
     !c.applicable ? h('p', { class: 'muted small', text: c.manual }) : null,
     diff(c, editing ? cur : c.after),
     edit,
-    c.applicable && !c.applied && !editing ? h('button', { class: 'btn small', id: 'edit-' + c.id, type: 'button', onclick: () => { S.editing.add(c.id); S.edits[c.id] = c.after; render(false); document.getElementById('ed-' + c.id)?.focus(); } }, 'Edit first') : null,
+    c.applicable && !c.applied && !editing && !blocked ? h('button', { class: 'btn small', id: 'edit-' + c.id, type: 'button', onclick: () => { S.editing.add(c.id); S.edits[c.id] = c.after; render(false); document.getElementById('ed-' + c.id)?.focus(); } }, 'Edit first') : null,
     err ? h('p', { class: 'form-err', role: 'alert', text: 'Not applied: ' + err }) : null);
 }
 
@@ -343,14 +345,15 @@ function reviewView() {
       rv.can_build ? h('p', { class: 'muted', text: 'Press "Check the config" once the first copy has finished.' }) : h('p', { class: 'muted' }, 'Start this page with ', h('code', { text: '--report' }), ', ', h('code', { text: '--selection' }), ' and ', h('code', { text: '--new-ipv4' }), ', or run ', h('code', { text: 'hopover review plan' }), ' in the terminal.')));
   }
   const auto = rv.changes.filter((c) => c.applicable), manual = rv.changes.filter((c) => !c.applicable);
-  const todo = auto.filter((c) => !c.applied);
+  const todo = auto.filter((c) => !c.applied && !rv.apply_blocked);
   const groups = new Map();
   for (const c of auto) { const k = c.kind === 'file' ? c.file : 'Nginx Proxy Manager'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
   const body = [];
+  if (rv.apply_blocked) body.push(h('section', { class: 'panel callout warn', role: 'status' }, h('strong', { text: 'Look now, apply after the cutover' }), h('p', { class: 'muted small', text: rv.apply_blocked })));
   if (rv.notes.length) body.push(h('section', { class: 'panel' }, h('ul', { class: 'notes' }, rv.notes.map((n) => h('li', { class: 'note' }, h('span', { class: 'what', text: n }))))));
   if (!rv.changes.length) body.push(h('section', { class: 'panel state' }, h('h2', { text: 'Nothing to change' }), h('p', { class: 'muted', text: 'No old addresses or domains were found in the reviewed config.' })));
   if (auto.length) body.push(h('section', { class: 'panel', 'aria-label': 'Proposed changes' },
-    h('header', null, h('h2', null, 'Proposed changes ', h('span', { class: 'count', text: rv.applied_count + ' applied, ' + todo.length + ' to review' })),
+    h('header', null, h('h2', null, 'Proposed changes ', h('span', { class: 'count', text: rv.apply_blocked ? auto.length + ' waiting for the cutover' : rv.applied_count + ' applied, ' + todo.length + ' to review' })),
       h('div', { class: 'btnrow' },
         todo.length ? h('button', { class: 'btn small', type: 'button', onclick: () => { todo.forEach((c) => S.sel.add(c.id)); render(false); } }, 'Select all') : null,
         todo.length ? h('button', { class: 'btn small', type: 'button', onclick: () => { S.sel.clear(); render(false); } }, 'Select none') : null)),

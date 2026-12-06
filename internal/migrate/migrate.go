@@ -479,6 +479,8 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	}
 	p("  # Forget the cutover and start steps so a second cutover dumps, copies and restores afresh.")
 	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\" \"$STATE/downtime-start\" \"$STATE/downtime-end\"")
+	p("  # The event log only grows: say that these steps are undone, so the page does not show them as done.")
+	p("  while IFS=$'\\t' read -r sid sph _; do case \"$sph\" in cutover|start|verify) event reset \"$sid\";; esac; done <\"$STATE/steps.tsv\"")
 	p("  log 'old server restored and the copies here are stopped. Nothing points at this server yet.'")
 	p("}")
 	p("")

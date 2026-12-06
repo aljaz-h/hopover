@@ -11,7 +11,7 @@ umask 077
 event() { printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$1" "$2" "$(printf '%s' "${3:-}" | tr '\t\n\r' '   ' | cut -c1-300)" >>"$STATE/events.log" 2>/dev/null || true; }
 log()  { local m; m="$(date -u +%H:%M:%S) $*"; printf '%s\n' "$m"; printf '%s\n' "$m" >>"$LOG" 2>/dev/null || true; }
 warn() { log "WARNING: $*"; }
-die()  { log "ERROR: $*"; exit 1; }
+die()  { log "ERROR: $*"; if [ -n "${CURRENT_STEP:-}" ]; then event fail "$CURRENT_STEP" "$(printf %s "$*" | cut -c1-120)"; fi; exit 1; }
 
 on_error() {
   local code=$?

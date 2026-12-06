@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -52,6 +54,7 @@ type reviewOut struct {
 	DNSOn      bool               `json:"dns_on"`
 	HasPlan    bool               `json:"has_plan"`
 	Applied    int                `json:"applied_count"`
+	Blocked    string             `json:"apply_blocked,omitempty"`
 	Message    string             `json:"message,omitempty"`
 }
 
@@ -61,6 +64,29 @@ func text(raw json.RawMessage) string {
 		return redact.Text(s)
 	}
 	return redact.Text(strings.TrimSpace(string(raw)))
+}
+
+// applyBlocked explains why changes cannot be applied yet: the cutover's final copy replaces
+// the config files on this server with the old server's, so anything applied before it would
+// silently be lost.
+func (s *Server) applyBlocked() string {
+	b, err := tail(filepath.Join(s.state, "steps.tsv"), 256<<10)
+	if err != nil {
+		return ""
+	}
+	has := false
+	for _, ln := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(ln, "cut-final-sync\t") {
+			has = true
+		}
+	}
+	if !has {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(s.state, "done", "cut-final-sync")); err == nil {
+		return ""
+	}
+	return "The cutover's final copy has not run yet. It replaces the config files on this server with the old server's, so changes applied now would be lost. You can look at the plan now; apply after the cutover."
 }
 
 func (s *Server) appliedPath() string { return s.rev.PlanPath + ".applied.json" }
@@ -82,6 +108,7 @@ func (s *Server) reviewView() reviewOut {
 		return out
 	}
 	out.HasPlan = true
+	out.Blocked = s.applyBlocked()
 	out.PlanAt = p.CreatedAt
 	for _, n := range p.Notes {
 		out.Notes = append(out.Notes, redact.Text(n))
@@ -149,6 +176,10 @@ func (s *Server) reviewApply(w http.ResponseWriter, r *http.Request, _ *web.Sess
 	}
 	if s.rev == nil || s.rev.PlanPath == "" {
 		notConfigured(w)
+		return
+	}
+	if msg := s.applyBlocked(); msg != "" {
+		web.JSON(w, http.StatusConflict, map[string]string{"error": "too_early", "message": msg})
 		return
 	}
 	var in struct {

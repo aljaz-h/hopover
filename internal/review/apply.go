@@ -70,7 +70,7 @@ func resolveIn(root, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if realDir != realRoot && !strings.HasPrefix(realDir, realRoot+string(filepath.Separator)) {
+	if !within(realRoot, realDir) {
 		return "", fmt.Errorf("%s resolves outside %s", p, root)
 	}
 	return filepath.Join(realDir, filepath.Base(full)), nil
@@ -383,4 +383,13 @@ func saveApplied(f string, a *Applied) error {
 		return err
 	}
 	return writeFile0600(f, append(b, '\n'))
+}
+
+// within reports whether dir is root or below it. A root of "/" needs care:
+// appending a separator to it would give "//" and match nothing.
+func within(root, dir string) bool {
+	if dir == root {
+		return true
+	}
+	return strings.HasPrefix(dir, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }

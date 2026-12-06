@@ -245,9 +245,32 @@ func TestDowntimeIsMeasuredOnOneClockAndOnlyWhenVerified(t *testing.T) {
 	}
 	// Rollback forgets the figure.
 	h.run("yes\n", "rollback-old")
+	ev2 := h.events()
+	for _, id := range []string{"cut-stop-apps", "cut-final-sync", "start-p1", "verify"} {
+		if !strings.Contains(ev2, "\treset\t"+id+"\t") {
+			t.Errorf("rollback must record that %s is undone (the page reads the event log)", id)
+		}
+	}
+	if strings.Contains(ev2, "\treset\tcopy-first\t") || strings.Contains(ev2, "\treset\tpreflight\t") {
+		t.Error("the first copy and prepare steps stay done")
+	}
 	for _, f := range []string{"downtime-start", "downtime-end"} {
 		if _, err := os.Stat(filepath.Join(h.state, f)); err == nil {
 			t.Errorf("rollback must clear %s", f)
 		}
+	}
+}
+
+// A step that ends through die (for example failed verification) must be shown as
+// failed, not as "interrupted"; the page decides from the event log.
+func TestDieRecordsAFailEventForTheCurrentStep(t *testing.T) {
+	s := string(mk(t, load(t), goldenSel).Script)
+	i := strings.Index(s, "\ndie() ")
+	if i < 0 {
+		t.Fatal("die() not found")
+	}
+	line := s[i+1 : i+1+strings.Index(s[i+1:], "\n")]
+	if !strings.Contains(line, `event fail "$CURRENT_STEP"`) {
+		t.Errorf("die does not record a fail event: %s", line)
 	}
 }

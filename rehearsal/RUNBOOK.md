@@ -316,7 +316,7 @@ line. `/var/lib/hopover/logs/` files may contain data fragments: look before you
 
 ## Repeat after milestone 4
 
-Milestone 4 adds the review, progress and finish screens, the cutover approval in the UI
+(Done once in the sandbox lab, see LAB-RESULTS.md; repeat on real VMs.) Milestone 4 adds the review, progress and finish screens, the cutover approval in the UI
 (second confirmation, tied to the run, single use, terminal approval kept), the downtime
 figure (measured from stopping the first old app until the new apps pass their health checks),
 the opt-in DNS check, and "Edit first". After it lands, run this whole runbook again on **fresh**

@@ -172,6 +172,8 @@ func (s *Server) Progress() Progress {
 				}
 			case "fail":
 				st.Status, st.Finished, st.Detail = "failed", f[0], detail
+			case "reset":
+				*st = Step{ID: st.ID, Phase: st.Phase, Desc: st.Desc, Status: "pending"}
 			case "note":
 				st.Note = detail
 			}

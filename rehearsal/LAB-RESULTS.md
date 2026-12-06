@@ -46,4 +46,17 @@ use real Nginx Proxy Manager; see "Not exercised".
   same rate limit, so the script's own `docker pull` path ran only in the `prepare` retry that hit
   the 429 (it failed cleanly and resumed).
 - A provider's real network, real latency, a real public IP, DNS, and Multipass itself.
-- Milestone 4 features (not built yet): UI cutover approval, downtime figure, DNS check, Edit first.
+- Real DNS lookups (the lab has no DNS): the check was only toggled on and off.
+- A real Nginx Proxy Manager through the page.
+
+## Milestone 4 run (new page against the lab servers)
+
+Passed: approve cutover and start from the page (wrong word keeps the button disabled), downtime
+figure shown only after verification, failed verification shows no figure and "Not finished yet",
+rollback then a second run: the old approval is refused (409 other_run), a terminal answer works and
+is recorded, no approval files left, Edit first refused broken YAML and a secret, apply, undo,
+DNS toggle off by default, mobile widths with no horizontal scroll, no console errors.
+Real bugs found by the run and fixed: the page still showed "Verified" after a rollback; the review
+view crashed on a variable used before it was set; applying changes failed when the root is `/`;
+the apply button did not update after "Select all"; a failed verification was labelled "Interrupted".
+Screenshots: docs/screenshots/m4/.

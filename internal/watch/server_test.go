@@ -564,3 +564,27 @@ func TestDNSCheckIsOffUntilTurnedOnAndLooksUpOnlyThePlansNames(t *testing.T) {
 		t.Errorf("off again: %d %v", w.Code, lookups)
 	}
 }
+
+func TestApplyWaitsForTheCutoversFinalCopy(t *testing.T) {
+	s, root, _ := reviewServer(t)
+	c := login(t, s)
+	c.do("POST", "/api/review/build", nil)
+	manifest := "cut-stop-apps\tcutover\tstop apps\ncut-final-sync\tcutover\tfinal copy\nverify\tverify\tv\n"
+	os.WriteFile(filepath.Join(s.state, "steps.tsv"), []byte(manifest), 0o600)
+	var rv reviewOut
+	json.Unmarshal(c.do("GET", "/api/review", nil).Body.Bytes(), &rv)
+	if rv.Blocked == "" || len(rv.Changes) != 4 {
+		t.Fatalf("the plan must be visible but apply blocked: %+v", rv)
+	}
+	if w := c.do("POST", "/api/review/apply", map[string]any{"ids": []string{"c002"}}); w.Code != 409 || !strings.Contains(w.Body.String(), "too_early") {
+		t.Errorf("apply before the final copy: %d %s", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "srv", "app.conf")); string(b) != "upstream 203.0.113.9\n" {
+		t.Error("nothing may be written before the final copy")
+	}
+	os.MkdirAll(filepath.Join(s.state, "done"), 0o700)
+	os.WriteFile(filepath.Join(s.state, "done", "cut-final-sync"), []byte("x"), 0o600)
+	if w := c.do("POST", "/api/review/apply", map[string]any{"ids": []string{"c002"}}); w.Code != 200 {
+		t.Errorf("after the final copy: %d %s", w.Code, w.Body)
+	}
+}
