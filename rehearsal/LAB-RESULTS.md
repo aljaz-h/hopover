@@ -1,0 +1,49 @@
+# Rehearsal in a sandbox lab: results
+
+Two servers on one machine (see `lab/README.md`): real systemd, sshd, Docker 29, cron, rsync,
+PostgreSQL 16 (in Docker) and SQLite, talking over a real (virtual) network. Data: 20 000
+PostgreSQL rows without a primary key, 20 000 SQLite rows, a 100 MiB random file, a 60 MiB file
+written after the first copy, three kinds of job. This was **not** a real provider and did **not**
+use real Nginx Proxy Manager; see "Not exercised".
+
+## Ran and passed
+
+| Runbook step | Result |
+|---|---|
+| 2 scan on the real server; selection page (blocked save, Scan again keeps ticks, nothing marked New, no Canary in report/selection, generate command) | pass, no console errors |
+| 3 generate, SSH key from NEW to OLD, host key pinned | pass |
+| 4 prepare | pass |
+| 5 Ctrl-C during the first copy, resume | pass (after fixing the helper, below) |
+| 7 SIGKILL during `cut-final-sync`, resume | pass, `verification passed` |
+| 8 check-old / check-new | all PASS: exact row counts, sha256 of content, WAL SQLite integrity, no secret anywhere |
+| 9 rollback, both sides | pass after fixing two bugs (below) |
+| 10 second cutover; Ctrl-C during the PostgreSQL restore | pass, exact counts (nothing doubled) |
+| 12 enable-jobs, backup job writes | pass after a fix (below) |
+| 13 evidence collected | nothing refused |
+
+## Bugs found by the real run, all fixed with tests
+
+1. **Rollback restarted only the first stopped container.** `ssh` inside a `while read` loop
+   swallowed the loop's input. After rollback only the database ran again on OLD. The fake `ssh`
+   in the tests did not read stdin; it now does, and a test checks every container restarts.
+2. **Rollback after `enable-jobs` left the jobs active on NEW**, so both servers would have run
+   backups. Rollback now removes exactly what `enable-jobs` installed (marker file; timer
+   disabled and stopped, files removed). Test and a kit check added.
+3. **A ticked backup folder (`/srv/backups`) was neither copied nor mentioned**, so the backup job
+   failed on NEW with "Directory nonexistent". It is now copied when ticked. Test and kit check added.
+4. Kit: the interrupt helper counted skipped steps from other phases (false FAIL), and
+   `check-new.sh` mis-read "container missing" on Docker 29 (false FAIL). Both fixed.
+
+## Not exercised (still needs your VMs, or a later run)
+
+- **Real Nginx Proxy Manager** (step 11 and the NPM identity): Docker Hub refused further anonymous
+  pulls (HTTP 429) from this shared address. `jc21/nginx-proxy-manager:2.11.3` and `redis:7-alpine`
+  were stand-ins (an nginx image under those names), so the NPM API plan/apply/undo is untested
+  against the real thing.
+- The worker image's base was a Debian-based stand-in tagged `alpine:3.20`, because the Alpine
+  mirror is not reachable from the sandbox. The migration copies that image exactly (checked).
+- NEW's `postgres:16` and `nginx` images were loaded from OLD with `docker save`, because of the
+  same rate limit, so the script's own `docker pull` path ran only in the `prepare` retry that hit
+  the 429 (it failed cleanly and resumed).
+- A provider's real network, real latency, a real public IP, DNS, and Multipass itself.
+- Milestone 4 features (not built yet): UI cutover approval, downtime figure, DNS check, Edit first.

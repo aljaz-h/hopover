@@ -81,7 +81,12 @@ else
   [ ! -e "$STATE/run.pid" ] && ok "run.pid was cleaned up" || bad "run.pid left behind after SIG$SIG"
 fi
 pgrep -f "rsync.*$STEP" >/dev/null 2>&1 && bad "an rsync of the interrupted run is still running"
-donebefore="$(find "$STATE/done" -type f | wc -l)"
+# steps that this phase will list again (from its first step on) and that are already done
+donebefore=0
+while IFS=$'\t' read -r sid sphase _; do
+  [ "$sphase" = "$PHASE" ] && seen=1
+  [ "${seen:-0}" = 1 ] && [ -e "$STATE/done/$sid" ] && donebefore=$((donebefore + 1))
+done <"$STATE/steps.tsv"
 
 echo "== resuming: $SCRIPT $PHASE --yes"
 bash "$SCRIPT" "$PHASE" --yes >"$OUT" 2>&1 </dev/null

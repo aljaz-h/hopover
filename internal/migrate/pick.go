@@ -154,6 +154,13 @@ func (g *gen) copyPaths() []string {
 			add(s, "job script")
 		}
 	}
+	// A backup folder the person ticked: the backup jobs write there, so it must exist
+	// (and keep its older files) on the new server.
+	for _, b := range g.r.Backups {
+		if g.sel[b.ID] && b.Kind == "dump-folder" && b.Path != "" {
+			add(b.Path, "backup folder")
+		}
+	}
 	for _, sc := range g.r.Scripts {
 		if g.usedByJob(sc.Path) {
 			for _, x := range sc.Sourced {
@@ -467,6 +474,7 @@ type jobPlan struct {
 	keep        []string // files saved under jobs-pending
 	disable     []jobOp
 	install     []string
+	uninstall   []string // undoes install on this server (rollback after enable-jobs)
 	manualMerge []string
 }
 
@@ -503,16 +511,19 @@ func (g *gen) pickJobs() jobPlan {
 			}
 			jp.install = append(jp.install, fmt.Sprintf("install -m 0644 %s %s && { [ ! -f %s ] || install -m 0644 %s %s; } && systemctl daemon-reload && systemctl enable --now %s",
 				st("jobs-pending", src), q(src), st("jobs-pending", strings.TrimSuffix(src, ".timer")+".service"), st("jobs-pending", strings.TrimSuffix(src, ".timer")+".service"), q(strings.TrimSuffix(src, ".timer")+".service"), q(unit)))
+			jp.uninstall = append(jp.uninstall, fmt.Sprintf("systemctl disable --now %s >/dev/null 2>&1 || true; rm -f -- %s %s; systemctl daemon-reload", q(unit), q(src), q(strings.TrimSuffix(src, ".timer")+".service")))
 		case line == 0 && regexp.MustCompile(`^/etc/cron\.(hourly|daily|weekly|monthly)/[^/]+$`).MatchString(src):
 			keep[src] = true
 			if j.Enabled {
 				jp.disable = append(jp.disable, jobOp{kind: "chmod", file: src})
 			}
 			jp.install = append(jp.install, fmt.Sprintf("install -m 0755 %s %s", st("jobs-pending", src), q(src)))
+			jp.uninstall = append(jp.uninstall, fmt.Sprintf("rm -f -- %s", q(src)))
 		case line > 0 && strings.HasPrefix(src, "/etc/cron.d/"):
 			keep[src] = true
 			g.disableLine(&jp, j, src, line)
 			jp.install = append(jp.install, fmt.Sprintf("install -m 0644 %s %s", st("jobs-pending", src), q(src)))
+			jp.uninstall = append(jp.uninstall, fmt.Sprintf("rm -f -- %s", q(src)))
 		case line > 0:
 			keep[src] = true
 			g.disableLine(&jp, j, src, line)

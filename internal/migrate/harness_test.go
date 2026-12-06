@@ -49,6 +49,13 @@ func newHarness(t *testing.T) *harness {
 	for _, n := range []string{"apt-get", "systemctl", "ss", "install"} {
 		w(n, fakeCommon)
 	}
+	// rm: logged; only paths inside the harness folder are really removed, so a test can never
+	// delete a real file such as /etc/cron.d/...
+	w("rm", `#!/bin/bash
+echo "rm $*" >>"$HARNESS_CALLS"
+for a in "$@"; do case "$a" in -*) ;; "$HARNESS_DIR"/*) /bin/rm -rf -- "$a";; esac; done
+exit 0
+`)
 	w("ssh-keyscan", "#!/bin/sh\necho 'old.example.com ssh-ed25519 AAAAFAKE'\n")
 	w("ssh-keygen", "#!/bin/sh\ncat >/dev/null\necho '256 "+fp+" old (ED25519)'\n")
 	// mkdir/rm only act inside the state directory; elsewhere they are logged and skipped.
@@ -66,6 +73,8 @@ if [ -n "${HARNESS_BLOCK_ON:-}" ] && [ ! -e "$HARNESS_DIR/blocked" ]; then case 
 exit 0
 `)
 	w("ssh", fakeCommon+`
+# a real ssh reads (and so steals) the caller's stdin, e.g. inside a while-read loop
+cat >/dev/null 2>&1
 cmd="${@: -1}"
 case "$cmd" in
   *pg_dumpall*) printf -- '--\n-- PostgreSQL database cluster dump\n--\nCREATE DATABASE app;\n--\n-- PostgreSQL database cluster dump complete\n--\n';;
@@ -239,6 +248,13 @@ func TestHarnessFullFlowAndResume(t *testing.T) {
 	if index(calls, "docker start 'app1-db-1'", 0) < 0 || index(calls, "chmod 755", 0) < 0 {
 		t.Error("rollback did not restore containers and jobs")
 	}
+	// Every container the cutover stopped must be started again (ssh inside a read loop
+	// once swallowed the list, so only the first one came back).
+	for _, c := range []string{"app1-web-1", "app1-db-1"} {
+		if index(calls, "docker start '"+c+"'", 0) < 0 {
+			t.Errorf("rollback did not restart %s", c)
+		}
+	}
 	if _, e := os.Stat(filepath.Join(h.state, "done", "cut-stop-apps")); e == nil {
 		t.Error("rollback must let cutover run again")
 	}
@@ -251,6 +267,33 @@ func TestHarnessFullFlowAndResume(t *testing.T) {
 	}
 	if index(h.callLog(), "install -m 0644", 0) < 0 {
 		t.Error("enable-jobs installed nothing")
+	}
+	hasLine := func(calls []string, line string) bool {
+		for _, c := range calls {
+			if c == line || strings.HasPrefix(c, line+" ") {
+				return true
+			}
+		}
+		return false
+	}
+	if hasLine(h.callLog(), "systemctl disable --now weekly-sync.timer") {
+		t.Error("nothing may be uninstalled on this server before a rollback")
+	}
+
+	// Rolling back after enable-jobs must take the jobs out of this server again,
+	// or both servers would run them.
+	if out, err := h.run("", "rollback-old", "--yes"); err != nil {
+		t.Fatalf("rollback after enable-jobs: %v\n%s", err, out)
+	}
+	calls = h.callLog()
+	if !hasLine(calls, "systemctl disable --now weekly-sync.timer") {
+		t.Error("rollback left the timer enabled on this server")
+	}
+	if !hasLine(calls, "rm -f -- /etc/cron.d/backup-db") {
+		t.Error("rollback left the cron file installed on this server")
+	}
+	if _, e := os.Stat(filepath.Join(h.state, "jobs-enabled")); e == nil {
+		t.Error("the jobs-enabled marker must be cleared by rollback")
 	}
 }
 

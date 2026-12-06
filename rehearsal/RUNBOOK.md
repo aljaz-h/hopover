@@ -8,6 +8,10 @@ Nothing here touches a real server. **Both machines are destroyed at the end.** 
 this kit has been run on real servers yet: expect to find things. A failed step is a
 finding, not a failure of the rehearsal; write down the exact message.
 
+> **Already run once in a sandbox** (two servers on one machine, real Docker, systemd, ssh and rsync): see
+> [LAB-RESULTS.md](LAB-RESULTS.md). It found and fixed four real bugs. Real Nginx Proxy Manager (step 11)
+> could not be pulled there, so that step, and a run on genuinely separate machines, are still yours to do.
+
 ## What this proves, and what it cannot
 
 | What | Proven by | Where |

@@ -170,3 +170,15 @@ func TestCopyableDenylist(t *testing.T) {
 		}
 	}
 }
+
+func TestTickedBackupFolderIsCopied(t *testing.T) {
+	r := load(t)
+	with := string(mk(t, r, append(append([]string{}, goldenSel...), "backup:dumps:/srv/backups")).Script)
+	if !strings.Contains(with, "copy_from_old '/srv/backups'") {
+		t.Error("a ticked backup folder must be copied, or the backup jobs have nowhere to write on the new server")
+	}
+	without := string(mk(t, r, goldenSel).Script)
+	if strings.Contains(without, "copy_from_old '/srv/backups'") {
+		t.Error("an unticked backup folder must not be copied")
+	}
+}

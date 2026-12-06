@@ -17,12 +17,14 @@ fail=0
 ok()  { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; fail=1; }
 
+# Container state, or "missing". (Newer Docker prints an empty line for a missing object, so do not compare that.)
+cstate() { docker container inspect -f '{{.State.Status}}' "$1" 2>/dev/null | grep . || echo missing; }
 if [ "${1:-}" = "--after-rollback" ]; then
   EXPECTED="${2:?usage: check-new.sh --after-rollback rehearsal-expected.env}"
   # shellcheck disable=SC1090
   . "$EXPECTED"
   for c in rehearsal-db-1 rehearsal-web-1 rehearsal-worker-1 rehearsal-proxy-npm-1; do
-    st="$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo missing)"
+    st="$(cstate "$c")"
     case "$st" in
       exited) ok "$c is stopped (never two live copies)" ;;
       missing) bad "$c does not exist here" ;;
@@ -33,6 +35,10 @@ if [ "${1:-}" = "--after-rollback" ]; then
   [ "$(sha256sum /srv/rehearsal/app/site/big.bin | cut -d' ' -f1)" = "$BIG_SHA256" ] && ok "large file kept here" || bad "large file missing or changed here"
   [ -s "$STATE/dumps/pg1.sql" ] && ok "the dump from the first cutover is kept" || bad "dump missing"
   for s in cut-final-sync start-restore-pg1 start-p1; do [ -e "$STATE/done/$s" ] && bad "step $s is still recorded: a second cutover would skip it" || ok "step $s is cleared (a second cutover redoes it)"; done
+  # Jobs enabled here would run on both servers once the old one is back.
+  [ -e /etc/cron.d/rehearsal-backup ] && bad "the backup cron job is still installed here (it would run on both servers)" || ok "no backup cron job installed here"
+  if systemctl is-enabled rehearsal-sync.timer >/dev/null 2>&1 || systemctl is-active rehearsal-sync.timer >/dev/null 2>&1; then bad "rehearsal-sync.timer is still enabled or running here"; else ok "rehearsal-sync.timer is not enabled here"; fi
+  [ -e /etc/cron.daily/rehearsal-cleanup ] && bad "the cron.daily script is still installed here" || ok "no cron.daily script installed here"
   [ -e "$STATE/done/copy-first" ] && ok "the first copy stays recorded" || bad "copy-first was cleared"
   exit $fail
 fi
@@ -42,9 +48,9 @@ EXPECTED="${1:?expected env file}"; OLDCOUNTS="${2:?old counts file}"; SNAPSHOT=
 . "$EXPECTED"; . "$OLDCOUNTS"; . "$SNAPSHOT"
 
 for c in rehearsal-db-1 rehearsal-web-1 rehearsal-worker-1 rehearsal-proxy-npm-1; do
-  [ "$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" = running ] && ok "$c is running" || bad "$c is not running"
+  [ "$(cstate "$c")" = running ] && ok "$c is running" || bad "$c is not running"
 done
-[ "$(docker inspect -f '{{.State.Status}}' legacy-redis 2>/dev/null || echo none)" = none ] && ok "legacy-redis was not recreated (manual item)" || bad "legacy-redis exists: it should have been left for manual setup"
+[ "$(cstate legacy-redis)" = missing ] && ok "legacy-redis was not recreated (manual item)" || bad "legacy-redis exists: it should have been left for manual setup"
 
 # Exact image versions.
 img="$(docker inspect -f '{{.Config.Image}}' rehearsal-proxy-npm-1 2>/dev/null)"
@@ -81,6 +87,7 @@ now="$(sqlite3 -readonly /srv/rehearsal/app/data/app.db 'select count(*) from be
 curl -fsS http://127.0.0.1:8081/canary.txt >/dev/null && ok "web serves the copied site" || bad "web does not answer on 127.0.0.1:8081"
 
 # Jobs: not enabled until enable-jobs.
+[ -d /srv/backups ] && ok "the backup folder /srv/backups exists here (the backup job needs it)" || bad "/srv/backups is missing here: the backup job has nowhere to write"
 if [ -e /etc/cron.d/rehearsal-backup ]; then ok "backup cron job is installed (enable-jobs was run)"; else ok "backup cron job is NOT installed yet (correct before enable-jobs)"; fi
 
 # Web UI exposure.

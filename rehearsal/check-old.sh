@@ -19,7 +19,7 @@ if [ "${1:-}" = "--after-rollback" ]; then
   # shellcheck disable=SC1090
   . "$EXPECTED"
 fi
-state() { docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null || echo missing; }
+state() { docker container inspect -f '{{.State.Status}}' "$1" 2>/dev/null | grep . || echo missing; }
 
 # Nothing may ever be deleted on the old server, in either mode.
 docker volume inspect rehearsal_pgdata >/dev/null 2>&1 && ok "volume rehearsal_pgdata still exists" || bad "volume rehearsal_pgdata is gone"

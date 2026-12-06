@@ -451,6 +451,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	for _, m := range jobs.manualMerge {
 		p("  log %s", q(m))
 	}
+	p("  : >\"$STATE/jobs-enabled\"")
 	p("  log 'jobs enabled. Test your backups now.'")
 	p("}")
 	p("")
@@ -462,7 +463,14 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	for i := len(g.projs) - 1; i >= 0; i-- {
 		p("  %s stop >>\"$STATE/logs/docker.log\" 2>&1 || warn %s", g.projs[i].fn(), q("could not stop "+g.projs[i].p.Name+" on this server"))
 	}
-	p("  if [ -f \"$STATE/stopped-containers\" ]; then tac \"$STATE/stopped-containers\" | while IFS= read -r c; do old_root \"docker start '$c'\" || warn \"could not start $c\"; done; fi")
+	p("  # Jobs enabled here would run on both servers: take them out again (only what enable-jobs installed).")
+	p("  if [ -e \"$STATE/jobs-enabled\" ]; then")
+	for _, u := range jobs.uninstall {
+		p("    %s", u)
+	}
+	p("    rm -f \"$STATE/jobs-enabled\"; log 'the jobs enabled on this server were removed again'")
+	p("  fi")
+	p("  if [ -f \"$STATE/stopped-containers\" ]; then tac \"$STATE/stopped-containers\" | while IFS= read -r c; do old_root \"docker start '$c'\" </dev/null || warn \"could not start $c\"; done; fi")
 	for i, j := range jobs.disable {
 		p("  %s", j.restoreCmd(i))
 	}
