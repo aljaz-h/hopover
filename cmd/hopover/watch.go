@@ -104,6 +104,9 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "From your own computer, open a tunnel first:\n  ssh -L %s:127.0.0.1:%s <user>@<this-server>\nthen open the link below in your computer's browser.\n", port, port)
 	link()
 	fmt.Fprintf(stdout, "Lost the link, or the page says the session ended? Press Enter here for a new one (or run: kill -USR1 %d).\n", os.Getpid())
+	if *pairOn {
+		fmt.Fprintf(stdout, "Pairing is available on the page. Nothing listens on %s until you open it there; it closes again when you press Close or the code is used up.\n", *pairAddr)
+	}
 	fmt.Fprintln(stdout, "The page can answer the script's cutover question for the run that is active; the terminal still works too. Press Ctrl-C to stop the page; the migration is not affected.")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

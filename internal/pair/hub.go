@@ -76,11 +76,24 @@ type Hub struct {
 	reason  string
 
 	peer     *PeerInfo
-	conn     net.Conn
+	conn     *peerConn
 	lastSeen time.Time
 	status   Status
 	report   *Receipt
 	pending  chan struct{}
+}
+
+// peerConn serialises writes: the serving loop and Stop may both write.
+type peerConn struct {
+	net.Conn
+	wmu sync.Mutex
+}
+
+func (p *peerConn) write(t byte, v any) error {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	p.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return writeFrame(p.Conn, t, v)
 }
 
 func NewHub(cfg HubConfig) *Hub {
@@ -138,6 +151,7 @@ func (h *Hub) stopLocked(why string) {
 		h.reason = why
 	}
 	if h.conn != nil {
+		h.conn.write(tBye, struct{}{}) // tell the old side this is on purpose, so it stops retrying
 		h.conn.Close()
 	}
 	h.conn, h.peer = nil, nil
@@ -229,20 +243,20 @@ func (h *Hub) handle(c net.Conn, gen int) {
 		return
 	}
 	if h.conn != nil {
-		h.conn.Close()
+		h.conn.Close() // a reconnect replaces the old connection
 	}
 	remote, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 	now := time.Now()
 	p := &PeerInfo{Host: cleanText(hi.Host, 64), Remote: remote, Since: now.UTC().Format(time.RFC3339)}
-	h.peer, h.conn, h.lastSeen = p, c, now
+	pc := &peerConn{Conn: c}
+	h.peer, h.conn, h.lastSeen = p, pc, now
 	h.mu.Unlock()
 	h.cfg.Logf("pairing: %s (%s) connected", p.Host, p.Remote)
-	h.serve(c, p)
+	h.serve(pc, p)
 }
 
-func (h *Hub) serve(c net.Conn, p *PeerInfo) {
-	var wmu sync.Mutex
-	send := func(t byte, v any) error { wmu.Lock(); defer wmu.Unlock(); return writeFrame(c, t, v) }
+func (h *Hub) serve(c *peerConn, p *PeerInfo) {
+	send := c.write
 	for {
 		c.SetDeadline(time.Now().Add(45 * time.Second))
 		var raw struct {
@@ -298,7 +312,7 @@ func (h *Hub) serve(c net.Conn, p *PeerInfo) {
 func (h *Hub) touch() { h.mu.Lock(); h.lastSeen = time.Now(); h.mu.Unlock() }
 
 // drop forgets the connection but keeps the resume key: the other side may come back.
-func (h *Hub) drop(c net.Conn) {
+func (h *Hub) drop(c *peerConn) {
 	h.mu.Lock()
 	if h.conn == c {
 		h.conn = nil

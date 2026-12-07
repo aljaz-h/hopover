@@ -327,3 +327,10 @@ servers and add to it:
 - The downtime figure appears only when verification passed, and not when you make it fail.
 - The DNS check does nothing until you switch it on.
 - "Edit first" refuses lines with secrets and invalid YAML.
+
+## Optional: pairing (milestone 6)
+
+Try it once on your VMs: `hopover pair start` on NEW (or `hopover watch --pair` and "Open pairing"), open the port
+in NEW's firewall, run `hopover scan --pair-to NEW_IP:8686` on OLD, paste the code. Check: the report arrived
+(mode 0600), the fingerprints match, the Old server panel says "Reporting", a second use of the same code is
+refused, "Close pairing" stops the old side, and the port is closed afterwards (`nc -vz NEW_IP 8686`).

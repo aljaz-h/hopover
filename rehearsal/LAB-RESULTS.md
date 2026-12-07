@@ -60,3 +60,19 @@ Real bugs found by the run and fixed: the page still showed "Verified" after a r
 view crashed on a variable used before it was set; applying changes failed when the root is `/`;
 the apply button did not update after "Select all"; a failed verification was labelled "Interrupted".
 Screenshots: docs/screenshots/m4/.
+
+## Milestone 6 run (paired mode, lab servers)
+
+Passed: `scan --pair-to` and `pair join --report` delivered the report (identical content, mode 0600, an existing
+report is never replaced); live container states on the page ("Reporting"), including the old apps going to
+"exited" during a cutover; a stale code from an earlier pairing is refused by the certificate pin before any
+byte is sent; a typo is caught locally; a reused code is refused; three wrong proofs burn the code and close
+the port; a silent old server shows "Quiet" and the list falls back to the SSH check; a cut TCP connection
+(`ss -K`) resumes by itself; "Close pairing" ends the old side's agent for good; reload never shows the code
+again; mobile width has no sideways scroll. A raw capture on the bridge (52 KB) contained none of the
+container names, hostnames, addresses, "docker" or the code.
+Found and fixed by the run: the agent retried forever after pairing was closed (now a goodbye frame ends it,
+and it gives up after 10 minutes unreachable); the join command was cut off in the side panel.
+Not exercised: real firewalls and NAT, real latency, a real network attacker, the 10-minute expiry on the page
+(unit-tested with a short TTL), both servers having different host names (the lab's are both "vm").
+Screenshots: docs/screenshots/m6/.

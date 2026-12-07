@@ -220,6 +220,10 @@ func runAgent(ctx context.Context, to, code string, report []byte, reports <-cha
 				fmt.Fprintf(stdout, "The new server refused the report: %s\n", a.Note)
 			}
 		}})
+	if errors.Is(err, pair.ErrClosedByNew) {
+		fmt.Fprintln(stdout, "Pairing was closed on the new server. Nothing more is sent.")
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "hopover:", err)
 		return 1

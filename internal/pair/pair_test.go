@@ -235,10 +235,14 @@ func TestCodeExpires(t *testing.T) {
 	}
 }
 
-func TestResumeAfterABreakAndRejectedAfterStop(t *testing.T) {
+func TestResumeAfterABreakAndClosedForGoodAfterStop(t *testing.T) {
 	h, o := newTestHub(t, nil)
 	paired := make(chan struct{}, 1)
-	stop := runAgent(t, AgentConfig{Addr: o.Addr, Code: o.Code, Host: "old", Collect: someContainers, OnPaired: func(string, string) { paired <- struct{}{} }})
+	done := make(chan error, 1)
+	go func() {
+		done <- Agent(context.Background(), AgentConfig{Addr: o.Addr, Code: o.Code, Host: "old", Collect: someContainers, Interval: 20 * time.Millisecond,
+			OnPaired: func(string, string) { paired <- struct{}{} }})
+	}()
 	<-paired
 	eventually(t, "paired", func() bool { return h.Snapshot().State == "paired" })
 	h.mu.Lock()
@@ -250,8 +254,13 @@ func TestResumeAfterABreakAndRejectedAfterStop(t *testing.T) {
 	if h.Snapshot().State != "off" {
 		t.Fatal("stop must close the port")
 	}
-	if err := stop(); err != nil && !errors.Is(err, ErrRejected) {
-		t.Errorf("unexpected %v", err)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrClosedByNew) {
+			t.Errorf("closing pairing on the new side must end the old side's agent for good, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent did not stop after the new side closed pairing")
 	}
 }
 
@@ -367,5 +376,29 @@ func TestStoreReport(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(dir, ".hopover-received-*"))
 	if len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+func TestAgentGivesUpWhenTheNewServerStaysUnreachable(t *testing.T) {
+	h, o := newTestHub(t, nil)
+	paired := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Agent(context.Background(), AgentConfig{Addr: o.Addr, Code: o.Code, Host: "old", Interval: 20 * time.Millisecond, GiveUp: 400 * time.Millisecond,
+			OnPaired: func(string, string) { paired <- struct{}{} }})
+	}()
+	<-paired
+	eventually(t, "paired", func() bool { return h.Snapshot().State == "paired" })
+	h.mu.Lock() // the machine vanishes: no goodbye, nothing listening
+	h.ln.Close()
+	h.conn.Conn.Close()
+	h.mu.Unlock()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "could not reach the new server") {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the agent keeps retrying forever")
 	}
 }

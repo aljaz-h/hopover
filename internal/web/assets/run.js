@@ -296,7 +296,7 @@ function pairPanel(p) {
     body = o ? [
       h('p', { class: 'muted small', text: 'Open TCP port ' + o.port + ' on this server\'s firewall for the old server, and close it afterwards. The code works once and expires in ' + minsLeft(pr.expires) + '.' }),
       h('p', { class: 'group-title', text: 'On the old server run' }),
-      h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd', tabindex: '0', text: 'sudo hopover pair join --to ' + o.join_to }), copyBtn('sudo hopover pair join --to ' + o.join_to)),
+      h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd codebox', tabindex: '0', text: 'sudo hopover pair join --to ' + o.join_to }), copyBtn('sudo hopover pair join --to ' + o.join_to)),
       h('p', { class: 'group-title', text: 'and paste this one-time code' }),
       h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd codebox', tabindex: '0', 'aria-label': 'One-time pairing code', text: o.code }), copyBtn(o.code)),
       h('p', { class: 'muted small' }, 'This server\'s certificate fingerprint: ', h('span', { class: 'mono', text: pr.fingerprint }), '. The old server prints the same one when it connects.'),

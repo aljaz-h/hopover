@@ -40,6 +40,7 @@ flowchart LR
 | Generate | `hopover generate` | Writes `migrate.sh`. Contacts no server. |
 | Migrate | `./migrate.sh …` on the new server | Yes, as listed [below](#running-the-migration-script). |
 | Review | `hopover review plan / apply / undo` | Only the changes you approve one by one. |
+| Pairing | `hopover pair start` / `join` | Opens one TCP port on the new server while a code is live; carries the report and container states only. |
 | Migration page | `hopover watch` | Yes, on the new server only: review changes you confirm, and approves the cutover/start questions. |
 
 ## Quick start
@@ -229,6 +230,13 @@ undo. Lines with secrets, and domain changes on NPM hosts with a certificate, ar
 shown as MANUAL and never applied. NPM credentials come from a mode-600 file or
 `HOPOVER_NPM_EMAIL`/`HOPOVER_NPM_PASSWORD`, never the command line; the API URL
 must be loopback.
+
+## Paired mode (optional)
+
+`hopover pair start` / `hopover watch --pair` on the new server and `hopover pair join --to NEW_IP:8686`
+(or `hopover scan --pair-to NEW_IP:8686`) on the old one link the two with a one-time code over an encrypted,
+pinned TLS connection. The old server sends its report and read-only container states; it never runs anything
+the new one sends. Details and limits: [docs/PAIRING.md](docs/PAIRING.md).
 
 ## The migration page (`hopover watch`)
 

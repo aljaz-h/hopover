@@ -249,3 +249,6 @@ body.gate{display:grid;place-items:center;min-height:100vh;padding:20px}
 .group-title.mono{text-transform:none;letter-spacing:0;font-size:.8125rem}
 
 .codebox{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;line-height:1.7;letter-spacing:.04em}
+
+section[aria-label="Link to the old server"]>*+*{margin-top:.75rem}
+section[aria-label="Link to the old server"]>header+*{margin-top:.5rem}

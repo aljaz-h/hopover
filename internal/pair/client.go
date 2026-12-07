@@ -26,7 +26,12 @@ type AgentConfig struct {
 	OnPaired func(newHost, fingerprint string)
 	// OnAck is called with the new server's answer to the report.
 	OnAck func(Ack)
+	// GiveUp is how long reconnecting may fail before the agent stops (default 10 minutes).
+	GiveUp time.Duration
 }
+
+// ErrClosedByNew means the person closed pairing on the new server; the agent stops.
+var ErrClosedByNew = errors.New("the new server closed pairing")
 
 // ErrRejected means the new server no longer accepts this pairing: ask for a new code.
 var ErrRejected = errors.New("the new server did not accept the code (wrong, already used, expired, or pairing was stopped there)")
@@ -96,6 +101,10 @@ func Agent(ctx context.Context, cfg AgentConfig) error {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
+	giveUp := cfg.GiveUp
+	if giveUp == 0 {
+		giveUp = 10 * time.Minute
+	}
 	if len(cfg.Report) > MaxReportBytes*3/4 {
 		return fmt.Errorf("the report is larger than %d MiB", MaxReportBytes*3/4>>20)
 	}
@@ -119,8 +128,15 @@ func Agent(ctx context.Context, cfg AgentConfig) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if errors.Is(err, ErrClosedByNew) {
+			return ErrClosedByNew
+		}
 		cfg.Logf("link lost (%v); reconnecting", err)
+		lost := time.Now()
 		for {
+			if time.Since(lost) > giveUp {
+				return fmt.Errorf("could not reach the new server for %s; stopping (start `pair join` again with a new code if pairing is still wanted)", giveUp.Round(time.Second))
+			}
 			select {
 			case <-ctx.Done():
 				return nil
@@ -163,7 +179,7 @@ func (cfg AgentConfig) run(ctx context.Context, l *link, ag *agentState) error {
 					cfg.OnAck(a)
 				}
 			case tBye:
-				errc <- errors.New("the new server closed the link")
+				errc <- ErrClosedByNew
 				return
 			}
 		}
