@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aljaz-h/hopover/internal/pair"
 	"github.com/aljaz-h/hopover/internal/redact"
 )
 
@@ -54,6 +55,7 @@ type OldServer struct {
 	Reachable  bool        `json:"reachable"`
 	Error      string      `json:"error,omitempty"`
 	Containers []Container `json:"containers"`
+	Source     string      `json:"source,omitempty"` // paired | ssh
 }
 
 type Progress struct {
@@ -71,6 +73,8 @@ type Progress struct {
 	Approval *Approval `json:"approval,omitempty"`
 	Verified bool      `json:"verified"`
 	Downtime *Downtime `json:"downtime,omitempty"`
+
+	Pair *pair.Snapshot `json:"pair,omitempty"` // nil: pairing is not turned on for this page
 }
 
 // Approval is a question the running script is waiting for the person to answer.
@@ -215,7 +219,20 @@ func (s *Server) Progress() Progress {
 			}
 		}
 	}
-	p.Old = s.oldServer()
+	if s.pair != nil {
+		snap := s.pair.Snapshot()
+		p.Pair = &snap
+	}
+	if p.Pair != nil && p.Pair.State == "paired" {
+		cs := make([]Container, 0, len(p.Pair.Containers))
+		for _, c := range p.Pair.Containers {
+			cs = append(cs, Container{Name: c.Name, State: c.State})
+		}
+		p.Old = OldServer{Checked: p.Pair.Peer.LastSeen, Reachable: true, Containers: cs, Source: "paired", Error: p.Pair.Error}
+	} else {
+		p.Old = s.oldServer()
+		p.Old.Source = "ssh"
+	}
 	p.Host, _ = os.Hostname()
 	if sc := s.pairing().Script; sc != "" {
 		p.Script = sc

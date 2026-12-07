@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +32,7 @@ Usage:
   hopover select [flags]  choose what to move in a browser page on localhost; writes a selection file
   hopover generate [flags] write the migration script (runs on the NEW server) from a report and selection
   hopover review plan|apply|undo   find old IPs/domains in the copied config on the new server and change them only after you approve
+  hopover pair start|join  link the old and new server with a one-time code (report and read-only status go old to new)
   hopover watch [flags]   read-only live progress page for a running migrate.sh (on the new server, localhost only)
   hopover allowlist       print every command the scan is allowed to run
   hopover version
@@ -58,6 +61,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return generateCmd(args[1:], stdout, stderr)
 	case "review":
 		return reviewCmd(args[1:], os.Stdin, stdout, stderr)
+	case "pair":
+		return pairCmd(args[1:], os.Stdin, stdout, stderr)
 	case "watch":
 		return watchCmd(args[1:], stdout, stderr)
 	case "allowlist":
@@ -90,6 +95,7 @@ func scanCmd(args []string, stdout, stderr io.Writer) int {
 	maxEntries := fs.Int("max-entries", d.MaxEntries, "entries visited per search root before giving up on it")
 	maxFile := fs.Int64("max-file-bytes", d.MaxFileBytes, "largest script/config file that is read")
 	timeout := fs.Duration("size-timeout", d.SizeTimeout, "time limit for measuring one path")
+	pairTo := fs.String("pair-to", "", "after the scan, send the report to the new server and keep reporting container states (HOST:PORT of `hopover pair start`; the code is asked for, never given on the command line)")
 	var dirs multi
 	fs.Var(&dirs, "compose-dir", "extra directory to search for Compose projects (repeatable); default search roots: "+strings.Join(d.SearchRoots, " "))
 	if err := fs.Parse(args); err != nil {
@@ -117,6 +123,23 @@ func scanCmd(args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var reports chan []byte
+	var scanning atomic.Bool
+	agentDone := make(chan int, 1)
+	if *pairTo != "" {
+		if _, _, err := net.SplitHostPort(*pairTo); err != nil {
+			fmt.Fprintln(stderr, "hopover: --pair-to wants HOST:PORT, for example 203.0.113.9:8686")
+			return 1
+		}
+		code, err := readCode("", os.Stdin, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "hopover:", err)
+			return 1
+		}
+		reports = make(chan []byte, 1)
+		scanning.Store(true)
+		go func() { agentDone <- runAgent(ctx, *pairTo, code, nil, reports, &scanning, stdout, stderr) }()
+	}
 	rep, err := scan.Run(ctx, scan.Options{
 		Root: *root, Collect: d, ComposeDirs: dirs, Version: version, Logf: logf,
 		Runner: host.ExecRunner{Timeout: 60 * time.Second, Scrub: redact.Text, Logf: logf},
@@ -137,6 +160,17 @@ func scanCmd(args []string, stdout, stderr io.Writer) int {
 		stdout.Write(append(b, '\n'))
 	} else {
 		render.Text(stdout, rep, 40)
+	}
+	if reports != nil {
+		if b, err := report.JSON(rep); err == nil {
+			reports <- b
+		}
+		scanning.Store(false)
+		fmt.Fprintln(stderr, "hopover: report handed to the pairing link; it keeps reporting container states until you press Ctrl-C")
+		code := <-agentDone
+		if code != 0 {
+			return code
+		}
 	}
 	if len(rep.Scan.Partial) > 0 {
 		return 2

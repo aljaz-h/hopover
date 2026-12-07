@@ -5,7 +5,7 @@
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const S = { csrf: '', prog: null, rev: null, view: 'progress', expired: false, polling: null, busy: {}, sel: new Set(), edits: {}, editing: new Set(), result: null, dns: null, dnsOn: false, dlg: null, lastApproval: '', notice: '' };
+const S = { csrf: '', prog: null, rev: null, view: 'progress', expired: false, polling: null, busy: {}, sel: new Set(), edits: {}, editing: new Set(), result: null, dns: null, dnsOn: false, dlg: null, lastApproval: '', notice: '', offer: null };
 
 function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -256,13 +256,66 @@ function sidePanels(p) {
       h('div', { class: 'bar' }, h('span', { class: 'nm', text: t.percent + '%' }), h('span', { class: 'track', role: 'progressbar', 'aria-label': 'Current file copy', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(t.percent) }, fill), h('span', { class: 'sz', text: t.rate })),
       h('p', { class: 'muted small', text: 'About ' + t.eta + ' left for this transfer.' })));
   }
+  const pp = pairPanel(p); if (pp) out.push(pp);
   const old = p.old;
-  out.push(h('section', { class: 'panel', 'aria-label': 'Old server' }, h('header', null, h('h2', { text: 'Old server' }), old && old.reachable ? badge('good', '✓', 'Reachable') : badge('', '■', 'Not checked')),
+  out.push(h('section', { class: 'panel', 'aria-label': 'Old server' }, h('header', null, h('h2', { text: 'Old server' }), old && old.reachable ? badge('good', '✓', old.source === 'paired' ? 'Reporting' : 'Reachable') : badge('', '■', 'Not checked')),
     old && old.reachable
       ? (old.containers.length ? h('ul', { class: 'rows plain' }, old.containers.map((c) => h('li', { class: 'orow' }, h('span', { class: 'mono', text: c.name }), c.state === 'running' ? badge('good', '●', 'Running') : badge('', '■', c.state)))) : h('p', { class: 'muted', text: 'No containers.' }))
       : h('p', { class: 'muted', text: (old && old.error) || 'Waiting for the first check.' })));
   out.push(h('details', { class: 'panel logbox' }, h('summary', null, 'Log (last lines, secrets hidden)'), h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Script log', text: p.log.join('\n') || 'Nothing yet.' })));
   return out;
+}
+
+
+// ---- link to the old server (pairing) -----------------------------------------
+async function pairOpen() {
+  S.busy.pair = true; render(false);
+  try { S.offer = await api('POST', '/api/pair/start'); say('Pairing is open. A one-time code is shown.'); }
+  catch (e) { if (!e.expired) showBanner('pair', 'warn', 'Could not open pairing: ' + e.message); }
+  S.busy.pair = false; await poll();
+}
+async function pairClose() {
+  S.busy.pair = true; render(false);
+  try { await api('POST', '/api/pair/stop'); S.offer = null; clearBanner('pair'); say('Pairing is closed. The port is shut.'); }
+  catch (e) { if (!e.expired) showBanner('pair', 'warn', 'Could not close pairing: ' + e.message); }
+  S.busy.pair = false; await poll();
+}
+function minsLeft(iso) { const s = Math.max(0, Math.round((new Date(iso) - Date.now()) / 1000)); return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
+function pairPanel(p) {
+  const pr = p.pair; if (!pr) return null;
+  if (pr.state !== 'waiting') S.offer = null;
+  const busy = !!S.busy.pair;
+  const rep = pr.report ? h('p', { class: 'small', role: 'status' }, pr.report.ok
+    ? ['Report received: ', h('span', { class: 'mono', text: pr.report.path }), pr.report.note ? ' (' + pr.report.note + ')' : '']
+    : 'A report was refused: ' + (pr.report.note || 'not readable')) : null;
+  const closeBtn = h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: pairClose }, 'Close pairing (shuts the port)');
+  let head, body;
+  if (pr.state === 'waiting') {
+    head = badge('warn', '!', 'Waiting for the old server');
+    const o = S.offer;
+    body = o ? [
+      h('p', { class: 'muted small', text: 'Open TCP port ' + o.port + ' on this server\'s firewall for the old server, and close it afterwards. The code works once and expires in ' + minsLeft(pr.expires) + '.' }),
+      h('p', { class: 'group-title', text: 'On the old server run' }),
+      h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd', tabindex: '0', text: 'sudo hopover pair join --to ' + o.join_to }), copyBtn('sudo hopover pair join --to ' + o.join_to)),
+      h('p', { class: 'group-title', text: 'and paste this one-time code' }),
+      h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd codebox', tabindex: '0', 'aria-label': 'One-time pairing code', text: o.code }), copyBtn(o.code)),
+      h('p', { class: 'muted small' }, 'This server\'s certificate fingerprint: ', h('span', { class: 'mono', text: pr.fingerprint }), '. The old server prints the same one when it connects.'),
+    ] : [h('p', { class: 'muted small', text: 'A code is live, but it is shown only once and this page no longer has it. Close pairing and open it again for a new code.' })];
+  } else if (pr.state === 'paired' || pr.state === 'quiet') {
+    const pe = pr.peer;
+    head = pr.state === 'paired' ? badge('good', '✓', 'Linked') : badge('warn', '!', 'Quiet');
+    body = [
+      h('p', null, 'The old server calls itself ', h('strong', { class: 'mono', text: pe.host }), ' and connected from ', h('span', { class: 'mono', text: pe.remote }), '. Check that this is your old server.'),
+      pr.state === 'quiet' ? h('p', { class: 'callout warn small', role: 'status', text: 'Nothing has arrived from the old server for ' + pe.age_sec + ' s. It may be busy, offline or the link may be down. It reconnects by itself; the container list below falls back to the SSH check until then.' })
+        : h('p', { class: 'muted small', text: 'Last message ' + pe.age_sec + ' s ago' + (pr.phase ? ' · ' + ({ scanning: 'scanning', idle: 'idle', 'report-sent': 'report sent' })[pr.phase] : '') + '. Read-only: the old server never runs anything this page sends.' }),
+      pr.error ? h('p', { class: 'muted small', text: 'The old server says: ' + pr.error }) : null,
+    ];
+  } else {
+    head = badge('', '■', 'Not open');
+    body = [h('p', { class: 'muted small', text: pr.reason ? 'Pairing closed: ' + pr.reason + '.' : 'Pairing lets the old server send its report and live container states over an encrypted link, with a one-time code. Nothing listens until you open it.' })];
+  }
+  const act = pr.state === 'off' ? h('button', { class: 'btn small primary', type: 'button', disabled: busy, onclick: pairOpen }, 'Open pairing (new code)') : closeBtn;
+  return h('section', { class: 'panel', 'aria-label': 'Link to the old server' }, h('header', null, h('h2', { text: 'Link to the old server' }), head), body, rep, act);
 }
 
 function progressView() {
@@ -491,7 +544,7 @@ async function poll() {
     S.lastApproval = key;
     clearBanner('poll');
     renderNav();
-    if (S.view !== 'review') { const fo = document.activeElement; if (!(fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea'))) render(false); }
+    if (S.view !== 'review' && !String(window.getSelection() || '')) { const fo = document.activeElement; if (!(fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea'))) render(false); }
   } catch (e) { if (!e.expired) showBanner('poll', 'warn', 'Cannot reach Hopover on this server right now. Retrying.'); }
 }
 

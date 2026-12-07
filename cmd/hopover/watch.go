@@ -34,6 +34,8 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 	new6 := fl.String("new-ipv6", "", "this server's new public IPv6 address")
 	npmURL := fl.String("npm-url", "", "Nginx Proxy Manager admin API on this server, e.g. http://127.0.0.1:81 (loopback only)")
 	cred := fl.String("npm-credentials-file", "", "file with the NPM admin email (line 1) and password (line 2), mode 600")
+	pairOn := fl.Bool("pair", false, "turn on the pairing panel: a one-time code lets the old server send its report and live container states (opens a TCP port only while a code is live)")
+	pairAddr := fl.String("pair-addr", ":8686", "address the pairing port listens on while a code is live")
 	var oldIPs, doms multi
 	fl.Var(&oldIPs, "old-ip", "an extra old IP to look for (repeatable)")
 	fl.Var(&doms, "domain", "optional domain change old.example=new.example (repeatable)")
@@ -43,7 +45,15 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	opts := watch.Options{Auth: web.NewAuth()}
+	opts := watch.Options{Auth: web.NewAuth(), PairHost: *new4}
+	if *pairOn {
+		dest := *rep
+		if dest == "" {
+			dest = "hopover-report.json"
+		}
+		opts.Pair = newHub(*pairAddr, dest)
+		defer opts.Pair.Stop()
+	}
 	opts.Review = &watch.Review{PlanPath: *plan}
 	if *rep != "" && *selp != "" {
 		pairs, err := parsePairs(doms)

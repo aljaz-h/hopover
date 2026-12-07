@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aljaz-h/hopover/internal/pair"
 	"github.com/aljaz-h/hopover/internal/web"
 )
 
@@ -21,14 +22,20 @@ type Options struct {
 	Review *Review // nil: the review screen explains how to turn it on
 	// Lookup resolves a name for the opt-in DNS check; nil uses the system resolver.
 	Lookup func(ctx context.Context, network, host string) ([]string, error)
+	// Pair is the optional link to the old server; nil turns the pairing panel off.
+	Pair *pair.Hub
+	// PairHost is the address the old server should connect to (the new server's public IP), if known.
+	PairHost string
 }
 
 // Server reads one state directory.
 type Server struct {
-	state string
-	auth  *web.Auth
-	rev   *Review
-	look  func(ctx context.Context, network, host string) ([]string, error)
+	state    string
+	auth     *web.Auth
+	rev      *Review
+	look     func(ctx context.Context, network, host string) ([]string, error)
+	pair     *pair.Hub
+	pairHost string
 
 	mu      sync.Mutex
 	oldAt   time.Time
@@ -53,7 +60,7 @@ func NewWith(state string, o Options) (*Server, error) {
 	if o.Auth == nil {
 		o.Auth = web.NewAuth()
 	}
-	return &Server{state: state, auth: o.Auth, rev: o.Review, look: o.Lookup}, nil
+	return &Server{state: state, auth: o.Auth, rev: o.Review, look: o.Lookup, pair: o.Pair, pairHost: o.PairHost}, nil
 }
 
 // Auth returns the access-link issuer (the command prints the links).
@@ -70,6 +77,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/review/build", s.auth.RequireSession(s.reviewBuild))
 	mux.Handle("/api/review/apply", s.auth.RequireSession(s.reviewApply))
 	mux.Handle("/api/review/undo", s.auth.RequireSession(s.reviewUndo))
+	mux.Handle("/api/pair/start", s.auth.RequireSession(s.pairStart))
+	mux.Handle("/api/pair/stop", s.auth.RequireSession(s.pairStop))
 	mux.Handle("/api/dns", s.auth.RequireSession(s.dnsState))
 	mux.Handle("/api/dns/toggle", s.auth.RequireSession(s.dnsToggle))
 	mux.Handle("/api/dns/check", s.auth.RequireSession(s.dnsCheck))
