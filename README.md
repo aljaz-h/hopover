@@ -304,3 +304,7 @@ node tools/shots/shots.js ./shots docs/screenshots   # screenshots of every stat
 The logo and banner are in [`docs/brand/`](docs/brand/). Fonts are Poppins and
 JetBrains Mono under the SIL Open Font License (licences are in
 `internal/web/assets/fonts/`).
+
+## Licence
+
+Hopover is released under the [MIT License](LICENSE). The bundled fonts keep their own licence (SIL OFL).
