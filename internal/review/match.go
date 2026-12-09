@@ -65,7 +65,7 @@ func ReplaceDomain(s, old, repl string) (string, int) {
 }
 
 func replaceAll(s, old, repl string, ok func(s string, i, j int) bool) (string, int) {
-	hay, needle := strings.ToLower(s), strings.ToLower(old)
+	hay, needle := asciiLower(s), asciiLower(old)
 	var b strings.Builder
 	n, pos := 0, 0
 	for {
@@ -95,4 +95,17 @@ func NormIP(s string) string {
 		return ""
 	}
 	return ip.String()
+}
+
+// asciiLower lower-cases ASCII letters only, so every byte keeps its offset. strings.ToLower
+// changes the length of some characters, which made offsets found in the copy wrong for the
+// original line.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }

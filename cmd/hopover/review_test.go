@@ -75,9 +75,18 @@ func TestReviewEndToEnd(t *testing.T) {
 	if !strings.Contains(got, "Canary-Zz9") {
 		t.Error("secret line lost")
 	}
-	// Undo restores the original.
+	// Undo never looks under another root than the plan's own.
 	so.Reset()
-	if code := reviewCmd([]string{"undo", "--plan", plan, "--root", root}, strings.NewReader(""), &so, &se); code != 0 {
+	se.Reset()
+	if code := reviewCmd([]string{"undo", "--plan", plan, "--root", "/"}, strings.NewReader(""), &so, &se); code != 1 || !strings.Contains(se.String(), "plan was made for root") {
+		t.Errorf("a different --root must be refused: %d %s", code, se.String())
+	}
+	if !strings.Contains(string(mustRead(t, cfg)), "app.new.example") {
+		t.Error("the refused undo changed the file")
+	}
+	// Undo restores the original, using the plan's root without being told.
+	so.Reset()
+	if code := reviewCmd([]string{"undo", "--plan", plan}, strings.NewReader(""), &so, &se); code != 0 {
 		t.Fatalf("undo exit %d: %s", code, so.String())
 	}
 	if !strings.Contains(string(mustRead(t, cfg)), "app.old.example") || !strings.Contains(string(mustRead(t, cfg)), oldIP) {

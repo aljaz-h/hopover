@@ -498,6 +498,11 @@ func (g *gen) pickJobs() jobPlan {
 			continue
 		}
 		switch {
+		case j.Kind == "systemd-timer" && strings.Contains(src, "/systemd/user/"):
+			// A user-level timer belongs to a user's own systemd instance. The system-wide commands below
+			// would not see it on the old server (so it would keep running after cutover) nor enable it here.
+			g.man("job %s: %s is a user-level systemd timer (owner %s). Hopover does not move those: stop it on the old server at cutover, and set it up for that user on this server with 'systemctl --user'", j.ID, src, orUnknown(j.Owner))
+			continue
 		case j.Kind == "systemd-timer":
 			unit := path.Base(src)
 			if !reUnit.MatchString(unit) {
@@ -534,6 +539,13 @@ func (g *gen) pickJobs() jobPlan {
 	}
 	jp.keep = sortedKeys(keep)
 	return jp
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return safeComment(s)
 }
 
 func (g *gen) disableLine(jp *jobPlan, j report.Job, src string, line int) {

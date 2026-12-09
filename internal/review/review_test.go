@@ -404,3 +404,102 @@ func TestNPMClient(t *testing.T) {
 		}
 	}
 }
+
+// Two apply runs on the same file used to leave two records; the first no longer matched the file,
+// so Undo reported an error, kept the record, and failed again on every later try.
+func TestApplyTwiceOnOneFileThenUndoRestoresTheOriginalInOneStep(t *testing.T) {
+	root, r, sel := fixture(t)
+	p := build(t, root, r, sel, nil, Pair{Old: "old.com", New: "new.com"})
+	compose := filepath.Join(root, "srv/app1/docker-compose.yml")
+	orig, _ := os.ReadFile(compose)
+	applied := filepath.Join(t.TempDir(), "applied.json")
+	var ids []string
+	for _, c := range p.Changes {
+		if c.File == "/srv/app1/docker-compose.yml" && c.Applicable {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) < 2 {
+		t.Fatalf("the fixture needs two applicable changes in one file, got %v", ids)
+	}
+	for _, id := range ids {
+		if res, err := Apply(p, []string{id}, nil, applied); err != nil || len(res.Applied) != 1 {
+			t.Fatalf("apply %s: %+v %v", id, res, err)
+		}
+	}
+	rec, _ := loadApplied(applied)
+	if len(rec.Files) != 1 || len(rec.Files[0].ChangeIDs) != len(ids) {
+		t.Fatalf("one entry per file with every change id: %+v", rec.Files)
+	}
+	done, errs := Undo(root, nil, applied)
+	if len(errs) != 0 || len(done) != len(ids) {
+		t.Fatalf("undo: %v %v", done, errs)
+	}
+	if got, _ := os.ReadFile(compose); string(got) != string(orig) {
+		t.Errorf("not the original after undo:\n%s", got)
+	}
+	if _, err := os.Stat(applied); err == nil {
+		t.Error("the record is still there after a complete undo")
+	}
+}
+
+// A backup left over from an earlier round must not be taken for the original of the file as it is
+// now: undo would write old content over newer content.
+func TestStaleBackupIsSetAsideNotTrusted(t *testing.T) {
+	root, r, sel := fixture(t)
+	p := build(t, root, r, sel, nil)
+	cfg := filepath.Join(root, "srv/app1/config.yml")
+	os.WriteFile(cfg+".hopover-bak", []byte("STALE ORIGINAL FROM AN EARLIER ROUND\n"), 0o644)
+	current, _ := os.ReadFile(cfg)
+	applied := filepath.Join(t.TempDir(), "applied.json")
+	id := find(p, "/srv/app1/config.yml", 2).ID
+	if res, err := Apply(p, []string{id}, nil, applied); err != nil || len(res.Applied) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(cfg + ".hopover-bak"); string(b) != string(current) {
+		t.Errorf("the backup is not the file as it was before this apply: %q", b)
+	}
+	if m, _ := filepath.Glob(cfg + ".hopover-bak.stale-*"); len(m) != 1 {
+		t.Errorf("the old backup must be kept aside, not deleted: %v", m)
+	}
+	if _, errs := Undo(root, nil, applied); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if got, _ := os.ReadFile(cfg); string(got) != string(current) {
+		t.Errorf("undo wrote the wrong content: %q", got)
+	}
+	if _, err := os.Stat(cfg + ".hopover-bak"); err == nil {
+		t.Error("a restored file's backup must be removed, or it becomes the next stale backup")
+	}
+}
+
+// Ids are positions in a plan. A rebuilt plan used to renumber, so the page showed new, unapplied
+// changes as "Applied" because their ids matched the old applied record.
+func TestRebuiltPlanNeverReusesAnAppliedId(t *testing.T) {
+	root, r, sel := fixture(t)
+	p := build(t, root, r, sel, nil)
+	applied := filepath.Join(t.TempDir(), "applied.json")
+	id := find(p, "/srv/app1/config.yml", 2).ID
+	if res, err := Apply(p, []string{id}, nil, applied); err != nil || len(res.Applied) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	p2, err := Build(Options{Report: r, Selected: sel, Root: root, NewIPv4: "198.51.100.7", FirstID: NextID(applied)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Changes) == 0 {
+		t.Fatal("the rest of the plan is missing")
+	}
+	in := map[string]bool{}
+	for _, a := range AppliedIDs(applied) {
+		in[a] = true
+	}
+	for _, c := range p2.Changes {
+		if in[c.ID] {
+			t.Errorf("change %s in the new plan has the id of an applied change", c.ID)
+		}
+	}
+	if NextID(filepath.Join(t.TempDir(), "none.json")) != 1 {
+		t.Error("with nothing applied the numbering starts at 1")
+	}
+}

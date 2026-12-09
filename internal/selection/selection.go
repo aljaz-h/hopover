@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/aljaz-h/hopover/internal/report"
 )
@@ -487,6 +488,11 @@ func LoadReport(path string) (*report.Report, error) {
 	var r report.Report
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("%s is not a Hopover report: %w", path, err)
+	}
+	// The time is copied into the selection and into a comment of the generated script, so it must
+	// be a time and nothing else (a newline in it would start a new line of a root script).
+	if t, err := time.Parse(time.RFC3339, r.GeneratedAt); err != nil || t.Format(time.RFC3339) != r.GeneratedAt {
+		return nil, fmt.Errorf("%s is not a Hopover report: generated_at is not a time", path)
 	}
 	if r.SchemaVersion != report.SchemaVersion {
 		return nil, fmt.Errorf("%s has schema version %d; this build reads version %d", path, r.SchemaVersion, report.SchemaVersion)

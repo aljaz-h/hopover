@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Applied records what was changed so it can be undone.
@@ -127,14 +128,28 @@ func Apply(p *Plan, ids []string, api NPM, appliedFile string) (*Result, error) 
 	}
 	sort.Strings(files)
 	for _, f := range files {
-		af, err := applyFile(p.Root, f, byFile[f])
+		recIdx := -1
+		for i := range rec.Files {
+			if rec.Files[i].Path == f {
+				recIdx = i
+			}
+		}
+		af, err := applyFile(p.Root, f, byFile[f], recIdx >= 0)
 		if err != nil {
 			for _, c := range byFile[f] {
 				res.Failed[c.ID] = err
 			}
 			continue
 		}
-		rec.Files = append(rec.Files, *af)
+		if recIdx >= 0 {
+			// the same file again: one entry per file, with the first backup (the true original),
+			// the newest hash and every change id, so Undo can restore it in one step
+			e := &rec.Files[recIdx]
+			e.SHA256 = af.SHA256
+			e.ChangeIDs = append(e.ChangeIDs, af.ChangeIDs...)
+		} else {
+			rec.Files = append(rec.Files, *af)
+		}
 		res.Applied = append(res.Applied, af.ChangeIDs...)
 		if err := saveApplied(appliedFile, &rec); err != nil {
 			return res, err
@@ -162,7 +177,10 @@ func Apply(p *Plan, ids []string, api NPM, appliedFile string) (*Result, error) 
 	return res, nil
 }
 
-func applyFile(root, hostPath string, changes []Change) (*AppliedFile, error) {
+// applyFile changes one file. haveRecord says this file was already changed by Hopover and its
+// backup is the true original; without a record, any backup that exists is stale (left by an
+// earlier apply) and is set aside instead of being trusted.
+func applyFile(root, hostPath string, changes []Change, haveRecord bool) (*AppliedFile, error) {
 	real, err := resolveIn(root, hostPath)
 	if err != nil {
 		return nil, err
@@ -192,6 +210,14 @@ func applyFile(root, hostPath string, changes []Change) (*AppliedFile, error) {
 	}
 
 	backup := real + ".hopover-bak"
+	if !haveRecord {
+		if _, err := os.Lstat(backup); err == nil {
+			stale := backup + ".stale-" + time.Now().UTC().Format("20060102T150405Z")
+			if err := os.Rename(backup, stale); err != nil {
+				return nil, fmt.Errorf("an old backup %s is in the way and could not be moved aside: %v", backup, err)
+			}
+		}
+	}
 	bf, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, fi.Mode().Perm())
 	switch {
 	case err == nil:
@@ -323,17 +349,37 @@ func Undo(root string, api NPM, appliedFile string) ([]string, []error) {
 			errs = append(errs, err)
 			continue
 		}
-		tmp.Write(bak)
-		tmp.Chmod(fi.Mode().Perm())
+		fail := func(err error) {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			errs = append(errs, fmt.Errorf("%s: %v (nothing was replaced)", f.Path, err))
+		}
+		if _, err := tmp.Write(bak); err != nil {
+			fail(err)
+			continue
+		}
+		if err := tmp.Chmod(fi.Mode().Perm()); err != nil {
+			fail(err)
+			continue
+		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			tmp.Chown(int(st.Uid), int(st.Gid))
 		}
-		tmp.Close()
+		if err := tmp.Sync(); err != nil {
+			fail(err)
+			continue
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmp.Name())
+			errs = append(errs, fmt.Errorf("%s: %v (nothing was replaced)", f.Path, err))
+			continue
+		}
 		if err := os.Rename(tmp.Name(), real); err != nil {
 			os.Remove(tmp.Name())
 			errs = append(errs, err)
 			continue
 		}
+		os.Remove(f.Backup) // restored: a leftover backup would later be taken for the original of a newer file
 		done = append(done, f.ChangeIDs...)
 	}
 	for _, c := range rec.NPM {

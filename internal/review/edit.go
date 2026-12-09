@@ -160,3 +160,16 @@ func AppliedIDs(appliedFile string) []string {
 	}
 	return ids
 }
+
+// NextID is the number the next plan should start at: one past the highest change id that is
+// still recorded as applied, or 1.
+func NextID(appliedFile string) int {
+	n := 0
+	for _, id := range AppliedIDs(appliedFile) {
+		var v int
+		if _, err := fmt.Sscanf(id, "c%d", &v); err == nil && v > n {
+			n = v
+		}
+	}
+	return n + 1
+}

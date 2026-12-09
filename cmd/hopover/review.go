@@ -123,7 +123,7 @@ func reviewPlan(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	p, err := review.Build(review.Options{Report: r, Selected: sf.Selected, Root: *root, OldIPs: oldIPs, NewIPv4: *new4, NewIPv6: *new6,
-		Domains: pairs, NPM: api, NPMURL: *url})
+		Domains: pairs, NPM: api, NPMURL: *url, FirstID: review.NextID(*out + ".applied.json")})
 	if err != nil {
 		fmt.Fprintln(stderr, "hopover:", err)
 		return 1
@@ -288,7 +288,7 @@ func reviewUndo(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("review undo", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	planp := fl.String("plan", "hopover-changes.json", "plan that was applied")
-	root := fl.String("root", "/", "files are under this root")
+	root := fl.String("root", "", "files are under this root (default: the root recorded in the plan; a different value is refused)")
 	cred := fl.String("npm-credentials-file", "", "NPM admin credentials file (mode 600)")
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -301,12 +301,16 @@ func reviewUndo(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hopover:", err)
 		return 1
 	}
+	if *root != "" && *root != p.Root {
+		fmt.Fprintf(stderr, "hopover: this plan was made for root %q, not %q; undo uses the plan's own root\n", p.Root, *root)
+		return 1
+	}
 	api, err := npmClient(p.NPMURL, *cred)
 	if err != nil && p.NPMURL != "" {
 		fmt.Fprintln(stderr, "hopover: (Nginx Proxy Manager changes cannot be undone:", err.Error()+")")
 		api = nil
 	}
-	done, errs := review.Undo(*root, api, *planp+".applied.json")
+	done, errs := review.Undo(p.Root, api, *planp+".applied.json")
 	for _, id := range done {
 		fmt.Fprintln(stdout, "restored", id)
 	}

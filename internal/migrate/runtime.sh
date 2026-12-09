@@ -177,10 +177,10 @@ copy_from_old() {
   if [ "$isdir" = 1 ]; then
     mkdir -p -- "$p"
     [ "${FINAL:-0}" = 1 ] && args+=(--delete)
-    rsync -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+    rsync -s -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
   else
     mkdir -p -- "$(dirname -- "$p")"
-    rsync -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p" "$p" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
+    rsync -s -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p" "$p" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
   fi
 }
 
@@ -202,7 +202,7 @@ copy_to_pending() {        # save a job definition under $STATE/jobs-pending (no
   local args=()
   [ "$OLD_SUDO" = 1 ] && args+=(--rsync-path="sudo -n rsync")
   mkdir -p -- "$STATE/jobs-pending$(dirname -- "$1")"
-  rsync -aHAX --numeric-ids "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$1" "$STATE/jobs-pending$1" >>"$STATE/logs/rsync.log" 2>&1 || warn "could not save $1"
+  rsync -s -aHAX --numeric-ids "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$1" "$STATE/jobs-pending$1" >>"$STATE/logs/rsync.log" 2>&1 || warn "could not save $1"
 }
 
 ensure_image() {            # ensure_image DIGEST_REF TAG

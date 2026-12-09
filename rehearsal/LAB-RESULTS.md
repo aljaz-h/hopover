@@ -76,3 +76,19 @@ and it gives up after 10 minutes unreachable); the join command was cut off in t
 Not exercised: real firewalls and NAT, real latency, a real network attacker, the 10-minute expiry on the page
 (unit-tested with a short TTL), both servers having different host names (the lab's are both "vm").
 Screenshots: docs/screenshots/m6/.
+
+## After the code and security review
+
+Fixed, each with a test that fails on the old code (mutation-checked): a newline in the report's
+`generated_at` could add a line to the root script (the report is now refused unless that field is a
+time, and the value is also passed through `safeComment`); case-insensitive IP/domain replacement used
+offsets from a lower-cased copy; the command output cap never applied; replacing the word SCRIPT
+rewrote paths and names containing it; applying twice to one file broke Undo; a stale `.hopover-bak`
+could be restored over newer content; Undo ignored write errors; user-level systemd timers were handled
+as system timers (now a manual item); change ids were reused after "Check again"; remote rsync paths went
+through a shell on old rsync versions (`-s` now); `review undo` ignored the plan's root.
+
+Re-run in the lab with the rebuilt binary: regenerated `migrate.sh`, `rsync -s` copied paths with a space
+and with `;touch ...;` over the real SSH wrapper without running anything, rollback and a full cutover
+verified, and the page's review flow (edit refused for broken YAML and for a secret, apply, undo, DNS
+off by default) behaved as before, with ids continuing after the applied ones.

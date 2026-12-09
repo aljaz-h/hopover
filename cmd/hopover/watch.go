@@ -75,7 +75,7 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 				return nil, err
 			}
 			return review.Build(review.Options{Report: r, Selected: sf.Selected, Root: "/", OldIPs: oldIPs, NewIPv4: *new4, NewIPv6: *new6,
-				Domains: pairs, NPM: api, NPMURL: *npmURL})
+				Domains: pairs, NPM: api, NPMURL: *npmURL, FirstID: review.NextID(*plan + ".applied.json")})
 		}
 	} else if *rep != "" || *selp != "" {
 		fmt.Fprintln(stderr, "hopover: give both --report and --selection to build the config review from this page")

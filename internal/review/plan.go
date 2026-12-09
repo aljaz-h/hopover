@@ -86,6 +86,9 @@ type Options struct {
 	MaxDepth  int
 	MaxFiles  int
 	ExtraDirs []string
+	// FirstID is the number of the first change (default 1). A new plan made while earlier changes
+	// are still applied continues after them, so an id never means two different changes.
+	FirstID int
 }
 
 // Roots lists the folders on the new server whose files are reviewed.
@@ -333,7 +336,7 @@ func Build(o Options) (*Plan, error) {
 		return a.NPMID < b.NPMID
 	})
 	for i := range p.Changes {
-		p.Changes[i].ID = fmt.Sprintf("c%03d", i+1)
+		p.Changes[i].ID = fmt.Sprintf("c%03d", max(o.FirstID, 1)+i)
 	}
 	if _, err := redact.Sanitize(p); err != nil {
 		return nil, fmt.Errorf("the plan would contain a secret and was not written: %w", err)

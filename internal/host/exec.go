@@ -132,20 +132,28 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// capBuffer keeps at most max bytes. The buffer is a named field, not embedded: an embedded
+// bytes.Buffer would expose ReadFrom, which os/exec's io.Copy uses instead of Write, and the cap
+// would never apply.
 type capBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.max {
+	n := len(p)
+	if b.buf.Len()+len(p) > b.max {
 		b.over = true
-		p = p[:max(0, b.max-b.Len())]
+		p = p[:max(0, b.max-b.buf.Len())]
 	}
-	b.Buffer.Write(p)
-	return len(p), nil // never fail the child
+	b.buf.Write(p)
+	return n, nil // never fail the child
 }
+
+func (b *capBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *capBuffer) String() string { return b.buf.String() }
+func (b *capBuffer) Len() int       { return b.buf.Len() }
 
 var binaries = map[string][]string{
 	"docker": {"/usr/bin/docker", "/usr/local/bin/docker", "/snap/bin/docker"},
