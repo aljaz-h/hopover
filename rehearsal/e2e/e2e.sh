@@ -87,7 +87,9 @@ printf 'site:\n  public_url: http://%s:8081\n  health: http://%s:8081/\n  name: 
 old "grep -q $OLD_IP $APP/extra.yml" && ok "planted extra.yml (mentions OLD's address) on OLD"
 
 step "2. Scan and the selection page (on OLD, driven from here through an SSH tunnel)"
-old "cd $OLD_DIR && $OLD_SUDO ./hopover scan --out report.json >/dev/null 2>&1 && $OLD_SUDO chown $OLD_USER report.json; rm -f hopover-selection.json; (nohup setsid ./hopover select --report report.json --out $OLD_DIR/hopover-selection.json > $OLD_DIR/e2e-select.log 2>&1 < /dev/null &); sleep 3"
+old "cd $OLD_DIR && $OLD_SUDO rm -f report.json && $OLD_SUDO ./hopover scan --out report.json >scan.log 2>&1; $OLD_SUDO chown $OLD_USER report.json scan.log; rm -f hopover-selection.json; (nohup setsid ./hopover select --report report.json --out $OLD_DIR/hopover-selection.json > $OLD_DIR/e2e-select.log 2>&1 < /dev/null &); sleep 3"
+rs="$(old "grep -c '\"state\": *\"running\"' $OLD_DIR/report.json")"
+if [ "${rs:-0}" -ge 4 ]; then ok "the scan on OLD saw the running containers ($rs)"; else bad "the scan on OLD did not see the running containers (running entries: ${rs:-0}). scan.log:"; old "tail -n 20 $OLD_DIR/scan.log"; echo "E2E: FAILED"; exit 1; fi
 ssh -f -N -o ExitOnForwardFailure=yes "${SSHO[@]}" -L 8484:127.0.0.1:8484 "$OLD_USER@$OLD_IP"
 GUI_ENV=(E_OUT="$OUT" E_NEW_IP="$NEW_IP" E_OLD_IP="$OLD_IP" E_WATCH_LOG="$E2E/watch.log" E_SELECT_LOG="$OLD_DIR/e2e-select.log"
   E_WORK="$WORK" E_OLD_DIR="$OLD_DIR" E_OLD_SUDO="$OLD_SUDO" E_APP="$APP" NODE_PATH="$E2E/pw/node_modules"
