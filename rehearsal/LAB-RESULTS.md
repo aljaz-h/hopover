@@ -133,3 +133,9 @@ Observed, not a defect: stopping the three app containers took about 35 s (Docke
 after another, for a worker that ignores SIGTERM), which is most of the 1 min 2 s downtime on the Finish page.
 Not covered: provider networking and firewalls, real DNS, the 10-minute expiry on the page (unit-tested),
 different host names on the two machines.
+
+## Browser end-to-end on two real VMs (Multipass / Hyper-V)
+
+`rehearsal/e2e/run-on-windows.ps1` drives selection, progress, pairing, cutover (both approvals typed in the page) and review with a headless Chromium on NEW, then runs the same data checks as the manual rehearsal. Final run: **46 browser checks PASS, 0 FAIL; check-new 26 PASS, 0 FAIL.**
+
+Bugs this found: "Scan again" as a normal user replaced a good report with one that had no running containers (now off without root); earlier runs also exposed harness mistakes (review is only applicable after the cutover's final copy, `watch` needs the state folder, stale binaries).
