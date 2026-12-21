@@ -111,3 +111,25 @@ Found on the first VM run, then fixed:
   `events.log` was right, so the watch page was unaffected. Fix: the runtime keeps the terminal on
   fd 3 and the signal and error handlers write there (test:
   `TestInterruptDuringARedirectedDockerCommandStillExplainsOnTheTerminal`, which failed before the fix).
+
+### Results of the real-VM run (two Ubuntu 24.04 VMs, Multipass on Hyper-V, 2026-12-21)
+
+| Step | Result |
+|---|---|
+| 2 scan and select (13 of 20 items, 148 MiB) | pass |
+| 4 prepare | pass |
+| 5 interrupted first copy resumes | pass (delay 0 needed on fast VMs) |
+| 7 cutover killed at `cut-final-sync` resumes | pass |
+| 8 check-old / check-new | pass after installing sqlite3 (finding, fixed) |
+| 9 rollback, both sides | pass |
+| 10 second cutover, interrupted restore, exact counts (20 000 rows, none doubled) | pass |
+| Cutover approved from the page (the start question) and from the terminal | pass |
+| 11 review plan / apply / undo against a real Nginx Proxy Manager 2.11.3 | pass (needs `--old-ip` on VMs; login now checked before the first question) |
+| 12 enable-jobs, backup run | pass |
+| Pairing: same fingerprint both sides, report 0600 and identical, used code refused, port closed | pass |
+| Evidence collected, no canary secret in it | pass |
+
+Observed, not a defect: stopping the three app containers took about 35 s (Docker's 10 s stop timeout, one
+after another, for a worker that ignores SIGTERM), which is most of the 1 min 2 s downtime on the Finish page.
+Not covered: provider networking and firewalls, real DNS, the 10-minute expiry on the page (unit-tested),
+different host names on the two machines.
