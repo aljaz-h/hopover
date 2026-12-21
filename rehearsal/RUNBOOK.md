@@ -346,3 +346,21 @@ powershell -ExecutionPolicy Bypass -File .\rehearsal\finish-on-windows.ps1
 
 It prints `PASS`/`FAIL` per check (matching fingerprints, report received with mode 600 and identical hash, the
 used code refused, the port closed again) and saves `evidence-new.txt` and `evidence-old.txt` next to you.
+
+## Windows with Multipass: the whole thing, driven by a browser
+
+`rehearsal\e2e\run-on-windows.ps1` runs the rehearsal end to end without any clicking: a headless Chromium on
+hop-new opens the pages and presses the buttons.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\rehearsal\e2e\run-on-windows.ps1
+```
+
+It rolls the previous migration back, then: scan on OLD, the **selection page** (blocked save, Scan again keeps
+ticks, Save, the fingerprint on the page equals OLD's real host key), `generate`, `prepare`, the first copy,
+the **review screen** (broken YAML and a secret refused, apply, undo, DNS switch), **pairing from the page**
+(code shown once, fingerprints equal, report received, "Reporting", phone width, Close stops the agent, the
+port is closed), and the **cutover with both approvals from the page** (wrong word keeps the button disabled,
+stale messages gone, Finish with downtime). Last, the same data checks as step 8 (`check-new.sh`).
+Screenshots and `all-results.txt` come back in `e2e-shots\`. About 10 to 15 minutes the first time (Chromium).
+It is a rehearsal tool: it deletes no VM, but it does stop and restart the rehearsal apps on both.

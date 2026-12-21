@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var scripts = []string{"seed-old.sh", "snapshot-old.sh", "check-old.sh", "check-new.sh", "interrupt-test.sh", "evidence.sh", "local-vms.sh"}
+var scripts = []string{"seed-old.sh", "snapshot-old.sh", "check-old.sh", "check-new.sh", "interrupt-test.sh", "evidence.sh", "local-vms.sh", "pair-old.sh", "pair-new-start.sh", "pair-new-check.sh", "e2e/e2e.sh"}
 
 // The kit itself must be safe to carry around: it parses, and the seed script
 // refuses to do anything unless it is told the server is disposable.
@@ -49,8 +49,16 @@ func TestKitNeverDeletesOrCallsOut(t *testing.T) {
 	bad := []string{"rm -rf", "docker system prune", "docker rm ", "docker volume rm", "docker compose down", "mkfs", "dd if=", "curl -s http", "wget", "drop database", "DROP DATABASE", "truncate"}
 	for _, f := range scripts {
 		b, _ := os.ReadFile(f)
+		txt := string(b)
+		if f == "e2e/e2e.sh" {
+			// The one deliberate reset of NEW's own migration state, behind the throwaway-server flag.
+			if strings.Count(txt, "rm -rf") != 1 || !strings.Contains(txt, "rm -rf /var/lib/hopover migrate.sh") {
+				t.Errorf("%s may only delete NEW's migration state with a single rm -rf /var/lib/hopover ...", f)
+			}
+			txt = strings.Replace(txt, "rm -rf /var/lib/hopover migrate.sh", "", 1)
+		}
 		for _, w := range bad {
-			if strings.Contains(string(b), w) {
+			if strings.Contains(txt, w) {
 				t.Errorf("%s contains %q", f, w)
 			}
 		}
@@ -210,5 +218,19 @@ func TestEvidenceRefusesWhenACanaryAppears(t *testing.T) {
 	out, err = run(can)
 	if err != nil || !strings.Contains(out, "== events.log") || !strings.Contains(out, "fine") {
 		t.Errorf("clean evidence must print: %v\n%s", err, out)
+	}
+}
+
+// The browser script is JavaScript: at least make sure it parses, and that the orchestrator refuses
+// to run without the throwaway-server flag.
+func TestE2EKit(t *testing.T) {
+	if node, err := exec.LookPath("node"); err == nil {
+		if out, err := exec.Command(node, "--check", "e2e/gui.js").CombinedOutput(); err != nil {
+			t.Errorf("gui.js: %v\n%s", err, out)
+		}
+	}
+	out, err := exec.Command("bash", "e2e/e2e.sh").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "throwaway") {
+		t.Errorf("e2e.sh must refuse without --i-am-on-a-throwaway-server: %v\n%s", err, out)
 	}
 }
