@@ -231,7 +231,12 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("step_packages() {")
 	p("  export DEBIAN_FRONTEND=noninteractive")
 	p("  apt-get update -qq >>\"$STATE/logs/apt.log\" 2>&1")
-	p("  apt-get install -y -qq rsync openssh-client ca-certificates >>\"$STATE/logs/apt.log\" 2>&1")
+	pkgs := "rsync openssh-client ca-certificates"
+	if len(g.sqliteFiles()) > 0 {
+		// The final verification checks every copied SQLite file with sqlite3; without it the check would be skipped silently.
+		pkgs += " sqlite3"
+	}
+	p("  apt-get install -y -qq %s >>\"$STATE/logs/apt.log\" 2>&1", pkgs)
 	p("  if ! command -v docker >/dev/null 2>&1; then")
 	p("    apt-get install -y -qq docker.io docker-compose-v2 >>\"$STATE/logs/apt.log\" 2>&1 || die 'could not install Docker from the distribution; install Docker Engine and the compose plugin by hand, then run this again'")
 	p("  fi")

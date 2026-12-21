@@ -255,3 +255,23 @@ func TestEveryRsyncFromTheOldServerProtectsItsArguments(t *testing.T) {
 		t.Errorf("expected the three remote rsync calls, found %d", n)
 	}
 }
+
+// The final verification runs sqlite3 on every copied SQLite file and skips the check when the
+// command is missing, so a fresh server must get sqlite3 installed (found in the first real-VM run).
+func TestSqlite3IsInstalledOnlyWhenASqliteFileIsSelected(t *testing.T) {
+	r := load(t)
+	with := string(mk(t, r, goldenSel).Script)
+	if !strings.Contains(with, "rsync openssh-client ca-certificates sqlite3 >>") {
+		t.Error("sqlite3 is not installed although SQLite files are selected")
+	}
+	var without []string
+	for _, id := range goldenSel {
+		if !strings.HasPrefix(id, "sqlite:") {
+			without = append(without, id)
+		}
+	}
+	s := string(mk(t, r, without).Script)
+	if strings.Contains(s, "ca-certificates sqlite3") {
+		t.Error("sqlite3 is installed although no SQLite file is selected")
+	}
+}

@@ -14,6 +14,7 @@
 set -uo pipefail
 STATE="${HOPOVER_STATE:-/var/lib/hopover}"
 fail=0
+command -v sqlite3 >/dev/null 2>&1 || echo "NOTE  sqlite3 is not installed here: the SQLite checks below will FAIL for that reason (sudo apt-get install -y sqlite3). migrate.sh prepare installs it when a SQLite file is selected."
 ok()  { echo "PASS  $*"; }
 bad() { echo "FAIL  $*"; fail=1; }
 

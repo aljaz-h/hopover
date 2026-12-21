@@ -92,3 +92,16 @@ Re-run in the lab with the rebuilt binary: regenerated `migrate.sh`, `rsync -s` 
 and with `;touch ...;` over the real SSH wrapper without running anything, rollback and a full cutover
 verified, and the page's review flow (edit refused for broken YAML and for a secret, apply, undo, DNS
 off by default) behaved as before, with ids continuing after the applied ones.
+
+## First run on two real virtual machines (Windows 11, Multipass/Hyper-V)
+
+Found on the first VM run, then fixed:
+
+- **sqlite3 was not installed on NEW.** `migrate.sh prepare` never installed it, so the final
+  verification silently skipped the SQLite integrity check (it only runs `if command -v sqlite3`),
+  and `check-new.sh` failed its SQLite lines. Fix: `prepare` installs `sqlite3` whenever a SQLite
+  file is selected (test: `TestSqlite3IsInstalledOnlyWhenASqliteFileIsSelected`), and `check-new.sh`
+  says up front when `sqlite3` is missing.
+- **Windows line endings.** A clone on Windows turned the scripts into CRLF. Fix: `.gitattributes`.
+- On very fast VMs the helper's 2 s delay can land after `copy-first`; use delay `0` (the run then
+  passes). That is the helper's timing, not a Hopover fault.
