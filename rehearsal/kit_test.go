@@ -234,3 +234,16 @@ func TestE2EKit(t *testing.T) {
 		t.Errorf("e2e.sh must refuse without --i-am-on-a-throwaway-server: %v\n%s", err, out)
 	}
 }
+
+// An apostrophe inside "${VAR:?message}" opens a quote in some bash versions and swallows the lines
+// up to the next apostrophe; the script still parsed, and a variable defined further down silently
+// stayed unset ("NEW_IP: unbound variable", found in the first browser-driven VM run).
+func TestNoApostropheInsideParameterExpansionMessages(t *testing.T) {
+	re := regexp.MustCompile(`\$\{[A-Za-z_0-9]+:?[?=+-][^}\n]*'[^}\n]*\}`)
+	for _, f := range scripts {
+		b, _ := os.ReadFile(f)
+		if m := re.Find(b); m != nil {
+			t.Errorf("%s: an apostrophe inside a parameter expansion: %s", f, m)
+		}
+	}
+}

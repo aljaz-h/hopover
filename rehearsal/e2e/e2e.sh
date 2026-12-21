@@ -15,7 +15,7 @@
 set -uo pipefail
 [ "${1:-}" = "--i-am-on-a-throwaway-server" ] || { echo "Run it only on the throwaway rehearsal servers: $0 --i-am-on-a-throwaway-server" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 2; }
-OLD_IP="${OLD_IP:?set OLD_IP to the old server's address}"
+OLD_IP="${OLD_IP:?set OLD_IP to the address of the old server}"
 OLD_USER="${OLD_USER:-ubuntu}"
 OLD_SUDO="${OLD_SUDO-sudo}"                 # "" when the old user is root
 KEY="${KEY:-/root/hopover_key}"
@@ -24,15 +24,19 @@ if [ "$OLD_USER" = root ]; then OLD_DIR="${OLD_DIR:-/root}"; else OLD_DIR="${OLD
 APP=/srv/rehearsal/app
 E2E=/root/e2e
 OUT="$WORK/e2e-shots"
-NEW_IP="$(ip -4 route get "$OLD_IP" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)"
-[ -n "$NEW_IP" ] || { echo "cannot work out NEW's own address towards $OLD_IP" >&2; exit 2; }
+mkdir -p "$E2E" "$OUT"
+# NEW's own address: given by the caller, else the one used to reach OLD, else the first one it has.
+NEW_IP="${NEW_IP:-}"
+if [ -z "$NEW_IP" ]; then NEW_IP="$(ip -4 route get "$OLD_IP" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)" || NEW_IP=""; fi
+if [ -z "${NEW_IP:-}" ]; then NEW_IP="$(hostname -I 2>/dev/null | awk '{print $1}')" || NEW_IP=""; fi
+[ -n "${NEW_IP:-}" ] || { echo "cannot work out NEW's own address (pass NEW_IP=... in the environment)" >&2; exit 2; }
 SSHO=(-i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
 old() { ssh "${SSHO[@]}" "$OLD_USER@$OLD_IP" "$@"; }
 pass=0; fail=0
 step() { printf '\n== %s\n' "$*"; }
 ok()   { echo "PASS  $*"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $*"; fail=$((fail+1)); }
-mkdir -p "$E2E" "$OUT"; cd "$WORK" || exit 2
+cd "$WORK" || exit 2
 
 step "0. Preflight"
 old true 2>/dev/null && ok "NEW can ssh to OLD ($OLD_USER@$OLD_IP) with $KEY" || { bad "NEW cannot ssh to OLD with $KEY (add $KEY.pub to ~/.ssh/authorized_keys of $OLD_USER on OLD)"; exit 1; }

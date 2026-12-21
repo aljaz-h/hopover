@@ -39,12 +39,12 @@ foreach ($f in "rehearsal-expected.env", "rehearsal-canaries.txt") {
 }
 
 Write-Host "`n== Running the end-to-end rehearsal on hop-new (this takes about 10-15 minutes the first time: it installs Chromium)`n"
-& multipass exec hop-new -- sudo env OLD_IP=$oldIp bash /home/ubuntu/rehearsal/e2e/e2e.sh --i-am-on-a-throwaway-server
+& multipass exec hop-new -- sudo env OLD_IP=$oldIp NEW_IP=$newIp bash /home/ubuntu/rehearsal/e2e/e2e.sh --i-am-on-a-throwaway-server
 $code = $LASTEXITCODE
 
 Write-Host "`n== Copying the screenshots and results back"
 Remove-Item -Recurse -Force .\e2e-shots -ErrorAction SilentlyContinue
 & multipass transfer -r "hop-new:/home/ubuntu/e2e-shots" . | Out-Null
-Write-Host "Saved in $(Resolve-Path .\e2e-shots)"
+if (Test-Path .\e2e-shots) { Write-Host "Saved in $(Resolve-Path .\e2e-shots)" } else { Write-Host "No screenshots were made (the run stopped early; see the output above)" }
 if ($code -eq 0) { Write-Host "E2E: ALL PASS" -ForegroundColor Green } else { Write-Host "E2E: FAILED (exit $code). Send me this whole output and e2e-shots\all-results.txt" -ForegroundColor Red }
 exit $code
