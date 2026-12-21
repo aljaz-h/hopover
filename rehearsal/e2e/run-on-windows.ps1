@@ -17,6 +17,9 @@ function Ip([string]$vm) {
 if (-not (Test-Path .\rehearsal\e2e\e2e.sh) -or -not (Test-Path .\hopover)) { throw "run this from the repository folder (it must contain rehearsal\ and the Linux binary hopover)" }
 $oldIp = Ip "hop-old"; $newIp = Ip "hop-new"
 Write-Host "OLD $oldIp   NEW $newIp`n"
+$want = "fd2e9a07ba4acc45829b2a2abd02814bf494e648abf2aecd6b92f5f7ac023485"
+$have = (Get-FileHash .\hopover -Algorithm SHA256).Hash.ToLower()
+if ($have -ne $want) { throw "E:\hopover\hopover is an old build ($($have.Substring(0,8))...). Replace it with the file I sent last (it starts with fd2e9a07) and run this again." }
 
 Write-Host "== Copying the kit and the binary to both VMs"
 foreach ($vm in "hop-old", "hop-new") {

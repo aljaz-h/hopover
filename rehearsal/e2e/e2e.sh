@@ -121,7 +121,8 @@ if grep -q 'http://127.0.0.1:8585/' "$E2E/watch.log" 2>/dev/null; then ok "the m
 old "cd $OLD_DIR && $OLD_SUDO env REHEARSAL_LATE_MB=60 ./rehearsal/snapshot-old.sh > snapshot.env" && scp "${SSHO[@]}" -q "$OLD_USER@$OLD_IP:$OLD_DIR/snapshot.env" "$WORK/snapshot.env" && ok "snapshot taken on OLD (a late file the first copy did not see)" || bad "snapshot failed"
 
 step "5. The pages on NEW"
-for st in progress review pairing cutover; do
+# the review can only be applied after the cutover's final copy (the page refuses before that), so it runs last
+for st in progress pairing cutover review; do
   gui $st; [ $? = 0 ] && ok "$st stage" || bad "$st stage"
 done
 
