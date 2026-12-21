@@ -334,3 +334,15 @@ Try it once on your VMs: `hopover pair start` on NEW (or `hopover watch --pair` 
 in NEW's firewall, run `hopover scan --pair-to NEW_IP:8686` on OLD, paste the code. Check: the report arrived
 (mode 0600), the fingerprints match, the Old server panel says "Reporting", a second use of the same code is
 refused, "Close pairing" stops the old side, and the port is closed afterwards (`nc -vz NEW_IP 8686`).
+
+## Windows with Multipass: finish the rehearsal from one window
+
+After step 12, `rehearsal\finish-on-windows.ps1` does the pairing test and collects the evidence from a single
+PowerShell window (it drives both VMs with `multipass exec`; it deletes nothing):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\rehearsal\finish-on-windows.ps1
+```
+
+It prints `PASS`/`FAIL` per check (matching fingerprints, report received with mode 600 and identical hash, the
+used code refused, the port closed again) and saves `evidence-new.txt` and `evidence-old.txt` next to you.
