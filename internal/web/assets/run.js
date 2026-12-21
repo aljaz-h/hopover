@@ -118,6 +118,9 @@ function renderNav() {
   fin.classList.toggle('off', !done);
   if (!done) { fin.setAttribute('aria-disabled', 'true'); fin.setAttribute('tabindex', '-1'); fin.title = 'Available after verification passes'; }
   else { fin.removeAttribute('aria-disabled'); fin.removeAttribute('tabindex'); fin.removeAttribute('title'); }
+  const mig = $('#nav-progress').querySelector('.n');
+  mig.textContent = done ? '✓' : '4';
+  $('#nav-progress').classList.toggle('done', done);
   const pre = $('#nav-pre');
   const prep = p ? p.steps.filter((s) => s.phase === 'prepare') : [];
   const ok = prep.length > 0 && prep.every((s) => s.status === 'done' || s.status === 'skipped');
@@ -328,6 +331,7 @@ function progressView() {
       h('div', { class: 'scanbox' }, overallStatus(p))),
     phaseBars(p));
   const notes = [];
+  if (p.verified || (!p.running && !p.approval)) S.notice = '';
   if (S.notice) notes.push(h('p', { class: 'callout', role: 'status', text: S.notice }));
   if (!p.running && nxt && !p.approval) notes.push(h('div', { class: 'callout' }, h('strong', { text: 'Next step' }), h('p', { class: 'muted small', text: 'Run this on this server, in a terminal:' }), h('pre', { class: 'cmd', tabindex: '0', text: nxt })));
   if (p.steps.some((s) => s.status === 'failed') && !p.running) notes.push(h('div', { class: 'callout warn' }, h('strong', { text: 'A step failed.' }), h('p', { class: 'muted small', text: 'Nothing on the old server was deleted. Fix the cause, then run the same command again: finished steps are skipped and the failed one is retried. To put the old server back, use rollback-old in the terminal.' })));

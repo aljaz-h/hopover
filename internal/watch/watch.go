@@ -199,7 +199,15 @@ func (s *Server) Progress() Progress {
 	}
 	p.Total = len(p.Steps)
 
-	if b, err := tail(filepath.Join(s.state, "logs", "rsync.log"), 8<<10); err == nil && p.Running {
+	// Only while a step is actually running: while the script waits for an approval the last
+	// rsync line in the log is old news and "Copying now 0%" would be wrong.
+	stepRunning := false
+	for _, st := range p.Steps {
+		if st.Status == "running" {
+			stepRunning = true
+		}
+	}
+	if b, err := tail(filepath.Join(s.state, "logs", "rsync.log"), 8<<10); err == nil && p.Running && stepRunning {
 		txt := strings.ReplaceAll(string(b), "\r", "\n")
 		if all := reProgress.FindAllStringSubmatch(txt, -1); len(all) > 0 {
 			m := all[len(all)-1]

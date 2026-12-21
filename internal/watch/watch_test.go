@@ -195,3 +195,18 @@ func TestRollbackResetsStepsInTheEventLog(t *testing.T) {
 		t.Errorf("after a rollback: %+v %+v", p.Verified, m)
 	}
 }
+
+// While the script waits for an approval no step is running, and the last rsync line in the log is
+// old news: the page must not show "Copying now 0%" then.
+func TestNoTransferWhileWaitingForAnApproval(t *testing.T) {
+	d, s := state(t)
+	sl := exec.Command("sleep", "30")
+	sl.Start()
+	defer sl.Process.Kill()
+	os.WriteFile(filepath.Join(d, "run.pid"), []byte(fmt.Sprint(sl.Process.Pid)), 0o600)
+	os.WriteFile(filepath.Join(d, "logs/rsync.log"), []byte("  98,765,432  45%   12.01MB/s    0:00:20\r"), 0o600)
+	os.WriteFile(filepath.Join(d, "events.log"), []byte("2026-01-01T10:00:00Z\tstart\tcopy-first\tx\n2026-01-01T10:00:09Z\tdone\tcopy-first\n"), 0o600)
+	if p := s.Progress(); !p.Running || p.Transfer != nil {
+		t.Errorf("running %v, transfer %+v", p.Running, p.Transfer)
+	}
+}
