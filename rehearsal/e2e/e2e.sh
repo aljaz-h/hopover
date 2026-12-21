@@ -43,12 +43,36 @@ old true 2>/dev/null && ok "NEW can ssh to OLD ($OLD_USER@$OLD_IP) with $KEY" ||
 [ -x ./hopover ] && [ -d ./rehearsal ] || { bad "run this from the folder with ./hopover and ./rehearsal"; exit 1; }
 [ -f rehearsal-expected.env ] && [ -f rehearsal-canaries.txt ] || { bad "rehearsal-expected.env and rehearsal-canaries.txt are missing here (copy them from OLD's /root)"; exit 1; }
 old "test -x $OLD_DIR/hopover && test -d $OLD_DIR/rehearsal" && ok "OLD has hopover and the rehearsal kit in $OLD_DIR" || { bad "copy hopover and rehearsal/ to OLD's $OLD_DIR"; exit 1; }
-if ! command -v node >/dev/null 2>&1; then apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq nodejs npm >/dev/null 2>&1; fi
-command -v node >/dev/null 2>&1 && ok "node $(node --version)" || { bad "could not install node"; exit 1; }
-if [ ! -d "$E2E/pw/node_modules/playwright" ]; then
-  mkdir -p "$E2E/pw" && (cd "$E2E/pw" && npm init -y >/dev/null 2>&1 && npm install playwright >"$E2E/npm.log" 2>&1 && npx playwright install --with-deps chromium >>"$E2E/npm.log" 2>&1)
+# Playwright needs Node.js 20 or newer; Ubuntu 24.04's own package is version 18. Take a current Node from
+# nodejs.org when the installed one is missing or too old (checked against the published SHA-256).
+nodemajor() { node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/'; }
+nm="$(nodemajor)"; nm="${nm:-0}"
+nodeupgraded=0
+if [ "$nm" -lt 20 ]; then
+  echo "      installing Node.js 22 from nodejs.org (the installed one is version $nm)"
+  apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq curl xz-utils ca-certificates >/dev/null 2>&1
+  nbase=https://nodejs.org/dist/latest-v22.x
+  if curl -fsSL "$nbase/SHASUMS256.txt" -o /tmp/node-sums.txt; then
+    nfile="$(grep 'linux-x64.tar.xz' /tmp/node-sums.txt | awk '{print $2}' | head -n1)"
+    if [ -n "$nfile" ] && curl -fsSL "$nbase/$nfile" -o "/tmp/$nfile" \
+       && (cd /tmp && grep " $nfile\$" node-sums.txt | sha256sum -c - >/dev/null 2>&1); then
+      mkdir -p /opt/node22 && tar -xJf "/tmp/$nfile" -C /opt/node22 --strip-components=1 \
+        && ln -sf /opt/node22/bin/node /usr/local/bin/node && ln -sf /opt/node22/bin/npm /usr/local/bin/npm && ln -sf /opt/node22/bin/npx /usr/local/bin/npx
+      hash -r; nodeupgraded=1
+    fi
+  fi
 fi
-[ -d "$E2E/pw/node_modules/playwright" ] && ok "Playwright and a headless Chromium are installed" || { bad "could not install Playwright (see $E2E/npm.log)"; exit 1; }
+nm="$(nodemajor)"; nm="${nm:-0}"
+[ "$nm" -ge 20 ] && ok "node $(node --version)" || { bad "Node.js 20 or newer is needed and could not be installed (is nodejs.org reachable from this VM?)"; exit 1; }
+if [ ! -d "$E2E/pw/node_modules/playwright" ] || [ "$nodeupgraded" = 1 ]; then
+  mkdir -p "$E2E/pw" && (cd "$E2E/pw" && { [ -f package.json ] || npm init -y >/dev/null 2>&1; } && npm install playwright >"$E2E/npm.log" 2>&1 && npx playwright install --with-deps chromium >>"$E2E/npm.log" 2>&1)
+fi
+# The only real proof: start a browser and close it again.
+if NODE_PATH="$E2E/pw/node_modules" node -e "const {chromium}=require('playwright');chromium.launch().then(b=>b.close()).then(()=>console.log('launched'))" 2>"$E2E/browser-check.txt" | grep -q launched; then
+  ok "a headless Chromium starts"
+else
+  bad "Playwright or its Chromium does not start (see $E2E/npm.log and $E2E/browser-check.txt)"; head -n 5 "$E2E/browser-check.txt"; exit 1
+fi
 cp "$WORK/rehearsal/e2e/gui.js" "$E2E/gui.js"
 
 step "1. Clean slate"
@@ -78,9 +102,13 @@ old "test -s $OLD_DIR/hopover-selection.json" && ok "the page saved hopover-sele
 step "3. Generate the script (on OLD) and bring it to NEW"
 FP="$(old "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" | grep -o 'SHA256:[A-Za-z0-9+/]*' | head -n1)"
 SUDOFLAG=""; [ -z "$OLD_SUDO" ] || SUDOFLAG="--old-sudo"
-old "cd $OLD_DIR && ./hopover generate --report $OLD_DIR/report.json --selection $OLD_DIR/hopover-selection.json --old-host $OLD_IP --old-user $OLD_USER $SUDOFLAG --ssh-key $KEY --old-host-fingerprint $FP --out migrate.sh >/dev/null" && ok "generated migrate.sh on OLD" || bad "generate failed"
+old "rm -f $OLD_DIR/migrate.sh"; old "cd $OLD_DIR && ./hopover generate --report $OLD_DIR/report.json --selection $OLD_DIR/hopover-selection.json --old-host $OLD_IP --old-user $OLD_USER $SUDOFLAG --ssh-key $KEY --old-host-fingerprint $FP --out migrate.sh >/dev/null" && ok "generated migrate.sh on OLD" || bad "generate failed"
 for f in migrate.sh report.json hopover-selection.json; do scp "${SSHO[@]}" -q "$OLD_USER@$OLD_IP:$OLD_DIR/$f" "$WORK/$f" || bad "could not copy $f from OLD"; done
-chmod +x migrate.sh; bash -n migrate.sh && ok "migrate.sh is on NEW and parses" || bad "migrate.sh does not parse"
+chmod +x migrate.sh 2>/dev/null; bash -n migrate.sh 2>/dev/null && ok "migrate.sh is on NEW and parses" || bad "migrate.sh is missing or does not parse"
+if [ ! -s migrate.sh ] || [ ! -s hopover-selection.json ]; then
+  echo; echo "Stopping: without the saved selection and the generated script nothing after this can run. Fix the FAIL lines above and run it again."
+  echo "E2E: FAILED"; exit 1
+fi
 
 step "4. The migration page on NEW, then prepare and the first copy"
 mkdir -p "$E2E"
