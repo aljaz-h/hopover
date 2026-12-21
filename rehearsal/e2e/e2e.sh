@@ -112,9 +112,11 @@ fi
 
 step "4. The migration page on NEW, then prepare and the first copy"
 mkdir -p "$E2E"
-(nohup setsid ./hopover watch --pair --pair-addr :8686 --report "$WORK/report.json" --selection "$WORK/hopover-selection.json" --old-ip "$OLD_IP" --new-ipv4 "$NEW_IP" --plan "$WORK/hopover-changes.json" >"$E2E/watch.log" 2>&1 </dev/null &)
-sleep 2
 ./migrate.sh prepare --yes >"$E2E/prepare.log" 2>&1 && ok "prepare finished" || bad "prepare failed (see $E2E/prepare.log)"
+# hopover watch needs the state folder that migrate.sh creates, so it starts after prepare.
+(nohup setsid ./hopover watch --pair --pair-addr :8686 --report "$WORK/report.json" --selection "$WORK/hopover-selection.json" --old-ip "$OLD_IP" --new-ipv4 "$NEW_IP" --plan "$WORK/hopover-changes.json" >"$E2E/watch.log" 2>&1 </dev/null &)
+for _ in $(seq 1 20); do grep -q 'http://127.0.0.1:8585/' "$E2E/watch.log" 2>/dev/null && break; sleep 0.5; done
+if grep -q 'http://127.0.0.1:8585/' "$E2E/watch.log" 2>/dev/null; then ok "the migration page is running on NEW"; else bad "the migration page did not start:"; cat "$E2E/watch.log"; fi
 ./migrate.sh copy --yes >"$E2E/copy.log" 2>&1 && ok "the first copy finished" || bad "the first copy failed (see $E2E/copy.log)"
 old "cd $OLD_DIR && $OLD_SUDO env REHEARSAL_LATE_MB=60 ./rehearsal/snapshot-old.sh > snapshot.env" && scp "${SSHO[@]}" -q "$OLD_USER@$OLD_IP:$OLD_DIR/snapshot.env" "$WORK/snapshot.env" && ok "snapshot taken on OLD (a late file the first copy did not see)" || bad "snapshot failed"
 

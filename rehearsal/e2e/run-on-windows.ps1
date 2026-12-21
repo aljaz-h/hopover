@@ -20,7 +20,8 @@ Write-Host "OLD $oldIp   NEW $newIp`n"
 
 Write-Host "== Copying the kit and the binary to both VMs"
 foreach ($vm in "hop-old", "hop-new") {
-  Vm $vm "rm -rf /home/ubuntu/rehearsal" | Out-Null
+  # a hopover left running by the previous run would keep the binary busy and block the copy
+  Vm $vm "sudo pkill -f '[h]opover (select|watch|pair|scan)'; sleep 1; rm -rf /home/ubuntu/rehearsal" | Out-Null
   & multipass transfer -r .\rehearsal "${vm}:/home/ubuntu/" | Out-Null
   & multipass transfer .\hopover "${vm}:/home/ubuntu/hopover" | Out-Null
   Vm $vm "find /home/ubuntu/rehearsal -type f \( -name '*.sh' -o -name '*.js' -o -name '*.env' \) -exec sed -i 's/\r$//' {} + ; chmod +x /home/ubuntu/rehearsal/*.sh /home/ubuntu/rehearsal/e2e/*.sh /home/ubuntu/hopover" | Out-Null
