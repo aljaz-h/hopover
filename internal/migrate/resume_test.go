@@ -227,3 +227,17 @@ func TestRollbackThenCutoverAgainRestoresAgain(t *testing.T) {
 		t.Error("the restore must start from a clean cluster, or tables without a primary key end up with doubled rows")
 	}
 }
+
+// Steps send the output of docker to a log file. Bash runs the signal handler while that redirect
+// is still in force, so the "INTERRUPTED" explanation used to land in logs/docker.log and the
+// terminal showed nothing (found in the first real-VM run).
+func TestInterruptDuringARedirectedDockerCommandStillExplainsOnTheTerminal(t *testing.T) {
+	h := prepared(t)
+	out, err := h.interrupted(syscall.SIGINT, "up -d --no-deps", "cutover", "--yes")
+	if err == nil {
+		t.Fatalf("an interrupted run must not exit 0:\n%s", out)
+	}
+	if !strings.Contains(out, "INTERRUPTED at step") || !strings.Contains(out, "same command again") {
+		t.Errorf("the explanation did not reach the terminal:\n%s", out)
+	}
+}

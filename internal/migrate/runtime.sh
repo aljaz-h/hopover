@@ -5,6 +5,9 @@ STATE="${HOPOVER_STATE:-/var/lib/hopover}"
 LOG="${HOPOVER_LOG:-/var/log/hopover-migrate.log}"
 ASSUME_YES=0
 CURRENT_STEP=""
+# Keep the real terminal on fd 3: a step may redirect its own output to a log file, and bash runs a
+# signal handler while that redirect is still in force, which would hide the explanation.
+exec 3>&1
 
 umask 077
 # event KIND ID [DETAIL]: one tab-separated line in $STATE/events.log for `hopover watch`.
@@ -18,8 +21,10 @@ on_error() {
   trap - ERR
   if [ -n "$CURRENT_STEP" ]; then
     event fail "$CURRENT_STEP" "exit $code"
-    log "FAILED at step '$CURRENT_STEP' (exit $code). Nothing on the old server was deleted."
-    log "Fix the cause and run the same command again: finished steps are skipped and this one is retried."
+    {
+      log "FAILED at step '$CURRENT_STEP' (exit $code). Nothing on the old server was deleted."
+      log "Fix the cause and run the same command again: finished steps are skipped and this one is retried."
+    } >&3
   fi
   exit "$code"
 }
@@ -31,10 +36,12 @@ on_signal() {
   trap - ERR INT TERM HUP
   if [ -n "$CURRENT_STEP" ]; then
     event fail "$CURRENT_STEP" "interrupted ($1)"
-    log "INTERRUPTED at step '$CURRENT_STEP' ($1). It is not recorded as done; nothing on the old server was deleted."
-    log "Run the same command again to resume. To put the old server back as it was, run: rollback-old"
+    {
+      log "INTERRUPTED at step '$CURRENT_STEP' ($1). It is not recorded as done; nothing on the old server was deleted."
+      log "Run the same command again to resume. To put the old server back as it was, run: rollback-old"
+    } >&3
   else
-    log "interrupted ($1)"
+    log "interrupted ($1)" >&3
   fi
   exit 130
 }

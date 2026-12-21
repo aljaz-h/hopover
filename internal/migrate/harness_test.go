@@ -92,6 +92,8 @@ esac
 exit 0
 `)
 	w("docker", fakeCommon+`
+# HARNESS_BLOCK_ON also hangs the first matching docker command, as a slow "compose up" would.
+if [ -n "${HARNESS_BLOCK_ON:-}" ] && [ ! -e "$HARNESS_DIR/blocked" ]; then case "$*" in *"$HARNESS_BLOCK_ON"*) : >"$HARNESS_DIR/blocked"; exec sleep 60;; esac; fi
 case "$1" in
   image|volume|network) case "$2" in inspect) exit 1;; esac;;
   compose) for a in "$@"; do last="$a"; done; case " $* " in *" ps -q "*) echo "cid-$last";; esac;;

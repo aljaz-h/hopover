@@ -105,3 +105,9 @@ Found on the first VM run, then fixed:
 - **Windows line endings.** A clone on Windows turned the scripts into CRLF. Fix: `.gitattributes`.
 - On very fast VMs the helper's 2 s delay can land after `copy-first`; use delay `0` (the run then
   passes). That is the helper's timing, not a Hopover fault.
+- **The "INTERRUPTED" explanation was hidden.** A Ctrl-C during a step whose output goes to a log
+  file (for example `docker compose up`) printed its explanation into `logs/docker.log`, not the
+  terminal, because bash runs the signal handler while the step's redirect is still in force.
+  `events.log` was right, so the watch page was unaffected. Fix: the runtime keeps the terminal on
+  fd 3 and the signal and error handlers write there (test:
+  `TestInterruptDuringARedirectedDockerCommandStillExplainsOnTheTerminal`, which failed before the fix).
