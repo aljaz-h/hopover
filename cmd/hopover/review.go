@@ -201,6 +201,7 @@ func reviewApply(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var ids []string
+	var api review.NPM
 	if *approve != "" {
 		for _, id := range strings.Split(*approve, ",") {
 			if id = strings.TrimSpace(id); id != "" {
@@ -214,13 +215,27 @@ func reviewApply(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return 1
 			}
 		}
+		// Log in before asking anything: a missing or wrong login must not surface only after the
+		// person has answered the first questions.
+		for _, c := range p.Changes {
+			if c.Kind == "npm" && c.Applicable {
+				if api, err = npmClient(p.NPMURL, *cred); err != nil || api == nil {
+					if err == nil {
+						err = errors.New("the plan has no --npm-url")
+					}
+					fmt.Fprintln(stderr, "hopover:", err)
+					fmt.Fprintln(stderr, "hopover: nothing was asked and nothing was changed. Fix the login and run it again, or apply only the file changes with --approve (ids from the plan).")
+					return 1
+				}
+				break
+			}
+		}
 		ids = askEach(p, stdin, stdout)
 	}
 	if len(ids) == 0 {
 		fmt.Fprintln(stdout, "Nothing approved; nothing changed.")
 		return 0
 	}
-	var api review.NPM
 	for _, c := range p.Changes {
 		for _, id := range ids {
 			if c.ID == id && c.Kind == "npm" && api == nil {

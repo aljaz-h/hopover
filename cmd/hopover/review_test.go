@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aljaz-h/hopover/internal/review"
 )
 
 func TestReviewEndToEnd(t *testing.T) {
@@ -116,5 +118,28 @@ func TestNPMCredentialsFileMustBePrivate(t *testing.T) {
 	}
 	if _, err := npmClient("http://example.com:81", f); err == nil {
 		t.Error("non-loopback URL accepted")
+	}
+}
+
+// A missing NPM login must be reported before the first question, not after the person has
+// answered some of them (found in the first real-VM run).
+func TestApplyChecksTheNPMLoginBeforeAskingAnything(t *testing.T) {
+	d := t.TempDir()
+	plan := filepath.Join(d, "plan.json")
+	pj, _ := json.Marshal(map[string]any{
+		"schema_version": review.SchemaVersion, "root": d, "npm_url": "http://127.0.0.1:1",
+		"changes": []map[string]any{{"id": "c001", "kind": "npm", "reason": "ip", "npm_kind": "proxy-host", "npm_id": 1,
+			"field": "forward_host", "before": "10.0.0.1", "after": "10.0.0.2", "applicable": true}},
+	})
+	os.WriteFile(plan, pj, 0o600)
+	t.Setenv("HOPOVER_NPM_EMAIL", "")
+	t.Setenv("HOPOVER_NPM_PASSWORD", "")
+	var so, se bytes.Buffer
+	code := reviewCmd([]string{"apply", "--plan", plan}, strings.NewReader("a\n"), &so, &se)
+	if code != 1 || !strings.Contains(se.String(), "login needed") {
+		t.Errorf("exit %d, stderr %q", code, se.String())
+	}
+	if strings.Contains(so.String(), "Apply this change?") {
+		t.Errorf("a question was asked before the login was checked:\n%s", so.String())
 	}
 }
