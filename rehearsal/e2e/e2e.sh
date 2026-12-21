@@ -87,7 +87,7 @@ printf 'site:\n  public_url: http://%s:8081\n  health: http://%s:8081/\n  name: 
 old "grep -q $OLD_IP $APP/extra.yml" && ok "planted extra.yml (mentions OLD's address) on OLD"
 
 step "2. Scan and the selection page (on OLD, driven from here through an SSH tunnel)"
-old "cd $OLD_DIR && $OLD_SUDO rm -f report.json && $OLD_SUDO ./hopover scan --out report.json >scan.log 2>&1; $OLD_SUDO chown $OLD_USER report.json scan.log; rm -f hopover-selection.json; (nohup setsid ./hopover select --report report.json --out $OLD_DIR/hopover-selection.json > $OLD_DIR/e2e-select.log 2>&1 < /dev/null &); sleep 3"
+old "cd $OLD_DIR && $OLD_SUDO rm -f report.json && $OLD_SUDO ./hopover scan --out report.json >scan.log 2>&1; $OLD_SUDO chown $OLD_USER report.json scan.log; rm -f hopover-selection.json; (nohup setsid $OLD_SUDO ./hopover select --report report.json --out $OLD_DIR/hopover-selection.json > $OLD_DIR/e2e-select.log 2>&1 < /dev/null &); sleep 3"
 rs="$(old "grep -c '\"state\": *\"running\"' $OLD_DIR/report.json")"
 if [ "${rs:-0}" -ge 4 ]; then ok "the scan on OLD saw the running containers ($rs)"; else bad "the scan on OLD did not see the running containers (running entries: ${rs:-0}). scan.log:"; old "tail -n 20 $OLD_DIR/scan.log"; echo "E2E: FAILED"; exit 1; fi
 ssh -f -N -o ExitOnForwardFailure=yes "${SSHO[@]}" -L 8484:127.0.0.1:8484 "$OLD_USER@$OLD_IP"
@@ -99,6 +99,7 @@ gui() { env "${GUI_ENV[@]}" node "$E2E/gui.js" "$1" 2>&1 | tee -a "$E2E/gui-$1.t
 rm -f "$E2E"/gui-*.txt
 gui selection; [ $? = 0 ] && ok "selection page stage" || bad "selection page stage"
 pkill -f '[s]sh .*-L 8484' 2>/dev/null; true
+old "$OLD_SUDO chown $OLD_USER $OLD_DIR/hopover-selection.json $OLD_DIR/report.json $OLD_DIR/e2e-select.log 2>/dev/null; true"
 old "test -s $OLD_DIR/hopover-selection.json" && ok "the page saved hopover-selection.json on OLD" || bad "no hopover-selection.json on OLD"
 
 step "3. Generate the script (on OLD) and bring it to NEW"
@@ -143,7 +144,7 @@ step "Diagnostics (saved next to the screenshots)"
   echo "== docker ps -a"; docker ps -a 2>&1
   echo "== dumps"; ls -la /var/lib/hopover/dumps 2>&1; } > "$E2E/diagnostics.txt" 2>&1
 cp -f "$E2E/diagnostics.txt" "$OUT/diagnostics.txt" 2>/dev/null
-echo "      hopover binary: $(sha256sum ./hopover | cut -c1-16)... (expected fd2e9a07ba4acc45 for the latest build)"
+echo "      hopover binary: $(sha256sum ./hopover | cut -c1-16)... (expected 4161892c052c5654 for the latest build)"
 
 step "Summary"
 pkill -f '[h]opover watch' 2>/dev/null

@@ -53,6 +53,12 @@ func selectCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	opts := ui.Options{ReportPath: *rep, Out: *out}
+	if !*noScan && !canRescan(os.Geteuid()) {
+		// A scan without root cannot read Docker: it would find no running containers and replace
+		// the good report with that. Found in the rehearsal on two real VMs.
+		*noScan = true
+		fmt.Fprintln(stderr, "hopover: \"Scan again\" is off because this is not running as root (a scan without root cannot see Docker). Run `sudo hopover scan` again, or start this with sudo.")
+	}
 	if !*noScan {
 		opts.Scan = liveScan(dirs)
 	}
@@ -128,3 +134,6 @@ func liveScan(dirs []string) ui.ScanFunc {
 		})
 	}
 }
+
+// canRescan: only root sees Docker, so only root may replace the report from the page.
+func canRescan(euid int) bool { return euid == 0 }
