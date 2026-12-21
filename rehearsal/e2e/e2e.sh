@@ -132,6 +132,16 @@ scp "${SSHO[@]}" -q "$OLD_USER@$OLD_IP:$OLD_DIR/old-counts.env" "$WORK/old-count
 grep -c '^PASS' "$E2E/check-new.txt" | sed 's/^/      PASS lines in check-new: /'
 if grep -q '^FAIL' "$E2E/check-new.txt"; then grep '^FAIL' "$E2E/check-new.txt"; bad "check-new.sh has FAIL lines"; else ok "check-new.sh: every line PASS"; fi
 
+step "Diagnostics (saved next to the screenshots)"
+{ echo "== hopover version / sha256"; ./hopover version; sha256sum ./hopover
+  echo "== steps.tsv"; cat /var/lib/hopover/steps.tsv
+  echo "== events.log"; cat /var/lib/hopover/events.log
+  echo "== cutover.out"; cat "$WORK/cutover.out"
+  echo "== docker ps -a"; docker ps -a 2>&1
+  echo "== dumps"; ls -la /var/lib/hopover/dumps 2>&1; } > "$E2E/diagnostics.txt" 2>&1
+cp -f "$E2E/diagnostics.txt" "$OUT/diagnostics.txt" 2>/dev/null
+echo "      hopover binary: $(sha256sum ./hopover | cut -c1-16)... (expected fd2e9a07ba4acc45 for the latest build)"
+
 step "Summary"
 pkill -f '[h]opover watch' 2>/dev/null
 cat "$E2E"/gui-*.txt "$E2E/check-new.txt" > "$OUT/all-results.txt" 2>/dev/null

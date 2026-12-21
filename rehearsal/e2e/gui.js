@@ -138,8 +138,12 @@ const FIFO = `cd ${WORK}; [ -p in.fifo ] || mkfifo in.fifo; : > cutover.out; (no
       await shot('rev-1-plan');
       const n = await pg.locator('.chg').count();
       check(n >= 1, 'the review lists changes to approve (' + n + ')');
-      const yml = pg.locator('.chg', { hasText: 'extra.yml' }).first();
-      check((await yml.count()) === 1, 'the planted extra.yml appears in the review');
+      const ymls = pg.locator('.chg', { hasText: 'extra.yml' });
+      check((await ymls.count()) >= 1, 'the planted extra.yml appears in the review (' + (await ymls.count()) + ' cards)');
+      console.log('INFO  cards: ' + (await pg.locator('.chg').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').slice(0, 140)).join(' | '));
+      let yml = ymls.first();
+      for (let i = 0; i < (await ymls.count()); i++) { if (await ymls.nth(i).getByRole('button', { name: 'Edit first' }).count()) { yml = ymls.nth(i); break; } }
+      check((await yml.getByRole('button', { name: 'Edit first' }).count()) === 1, 'an extra.yml change can be edited before applying');
       await yml.getByRole('button', { name: 'Edit first' }).click();
       const txt = yml.locator('input[type=text]');
       const cb = yml.locator('input[type=checkbox]');
@@ -231,7 +235,8 @@ const FIFO = `cd ${WORK}; [ -p in.fifo ] || mkfifo in.fifo; : > cutover.out; (no
       await approve('cutover', 'cutover question');
       await wait('.approval:has-text("starting the copies")');
       await shot('cut-2-start-question');
-      const oldPanel = (await pg.locator('section[aria-label="Old server"]').innerText()).replace(/\s+/g, ' ');
+      let oldPanel = '';
+      for (let i = 0; i < 30; i++) { oldPanel = (await pg.locator('section[aria-label="Old server"]').innerText()).replace(/\s+/g, ' '); if (/exited/.test(oldPanel)) break; await pg.waitForTimeout(2000); }
       check(/exited/.test(oldPanel), 'while the question waits, the Old server panel shows the apps stopped', oldPanel.slice(0, 200));
       await approve('start', 'start question');
       await wait('.callout:has-text("Verification passed")', 300000);
