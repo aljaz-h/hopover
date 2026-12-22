@@ -43,7 +43,7 @@ func TestNewLinkRevokesUnusedOnes(t *testing.T) {
 
 func sessionReq(a *Auth, cookie string, method string) *http.Request {
 	r := httptest.NewRequest(method, "/api/x", strings.NewReader("{}"))
-	r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+	r.AddCookie(&http.Cookie{Name: cookieName(r), Value: cookie})
 	return r
 }
 

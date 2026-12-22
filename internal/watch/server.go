@@ -100,7 +100,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			web.GatePage(w, web.GateUsed)
 			return
 		}
-		s.auth.SetCookie(w, c)
+		s.auth.SetCookie(w, r, c)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}

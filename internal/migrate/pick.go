@@ -136,7 +136,7 @@ func (g *gen) copyPaths() []string {
 				if m.Type != "bind" || !m.Exists || g.pgData[m.Source] {
 					continue
 				}
-				if m.Source == "/var/run/docker.sock" {
+				if m.Source == "/var/run/docker.sock" || m.Source == "/etc/localtime" || m.Source == "/etc/timezone" {
 					continue
 				}
 				add(m.Source, "bind mount")
@@ -373,17 +373,30 @@ func (g *gen) stopList(db bool) []string {
 	return out
 }
 
+// copied reports whether a file is brought over: with a folder, or inside a copied volume.
+func (g *gen) copied(p string) bool {
+	if copyable(p) {
+		return true
+	}
+	for _, v := range g.vols {
+		if okPath(p) && under(p, v.Mountpoint) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *gen) sqliteFiles() []string {
 	var out []string
 	for _, s := range g.r.Databases.SQLite {
 		if !g.sel[s.ID] {
 			continue
 		}
-		if copyable(s.Path) {
+		if g.copied(s.Path) {
 			out = append(out, s.Path)
 		}
 		for _, e := range s.Related {
-			if copyable(e.Path) {
+			if g.copied(e.Path) {
 				out = append(out, e.Path)
 			}
 		}
@@ -452,7 +465,7 @@ func (g *gen) finishManual() {
 		}
 	}
 	for _, p := range g.r.Databases.SQLite {
-		if g.sel[p.ID] && !copyable(p.Path) {
+		if g.sel[p.ID] && !g.copied(p.Path) {
 			g.man("SQLite file %s is outside what Hopover copies: copy it by hand after stopping its app", p.Path)
 		}
 	}
@@ -570,16 +583,16 @@ func st(dir, rest string) string { return `"$STATE/` + dir + `"` + q(rest) }
 // an interrupt) would otherwise save the already-changed state as the "original" and
 // rollback would restore the wrong thing.
 func keepOnce(dst, fetch string) string {
-	return fmt.Sprintf(`[ -s %s ] || { %s >%s && [ -s %s ] && mv %s %s; }`, dst, fetch, dst+`.part`, dst+`.part`, dst+`.part`, dst)
+	return fmt.Sprintf(`[ -s %s ] || { %s >%s && [ -s %s ] && mv %s %s; } || die 'could not save the original state of a job; nothing was changed for it'`, dst, fetch, dst+`.part`, dst+`.part`, dst+`.part`, dst)
 }
 
 func (o jobOp) disableCmd(i int) string {
 	switch o.kind {
 	case "timer":
 		k := st("jobs-bak", "/"+o.unit+".state")
-		kp := st("jobs-bak", "/"+o.unit+".state.part")
-		return fmt.Sprintf(`[ -s %s ] || { old_root %s >%s 2>/dev/null || true; if [ -s %s ]; then mv %s %s; else rm -f %s; fi; }; [ "$(cat %s 2>/dev/null)" = enabled ] && old_root %s || true`,
-			k, q("systemctl is-enabled "+q(o.unit)), kp, kp, kp, k, kp, k, q("systemctl disable --now "+q(o.unit)))
+		return fmt.Sprintf(`%s; [ "$(cat %s)" != enabled ] || old_root %s || { warn %s; echo %s >>"$STATE/manual-disable"; }`,
+			keepOnce(k, "old_root "+q(`s=$(systemctl is-enabled `+q(o.unit)+` 2>/dev/null); echo "${s:-unknown}"`)), k, q("systemctl disable --now "+q(o.unit)),
+			q("could not disable "+o.unit+" on the old server: disable it by hand"), q("systemd timer "+o.unit))
 	case "chmod":
 		m := st("jobs-bak", "/"+key(o.file)+".mode")
 		return fmt.Sprintf(`%s; old_root %s`, keepOnce(m, "old_root "+q("stat -c %a "+q(o.file))), q("chmod a-x "+q(o.file)))
@@ -599,11 +612,13 @@ func (o jobOp) restoreCmd(i int) string {
 	switch o.kind {
 	case "timer":
 		k := st("jobs-bak", "/"+o.unit+".state")
-		return fmt.Sprintf(`if [ -f %s ]; then if [ "$(cat %s)" = enabled ]; then old_root %s && rm -f %s || true; else rm -f %s; fi; fi`, k, k, q("systemctl enable --now "+q(o.unit)), k, k)
+		return fmt.Sprintf(`if [ -f %s ]; then if [ "$(cat %s)" = enabled ]; then if old_root %s; then rm -f %s; else warn %s; bad=1; fi; else rm -f %s; fi; fi`, k, k, q("systemctl enable --now "+q(o.unit)), k, notBack(o.unit), k)
 	case "chmod":
 		m := st("jobs-bak", "/"+key(o.file)+".mode")
-		return fmt.Sprintf(`[ -f %s ] && old_root "chmod $(cat %s) "%s && rm -f %s || true`, m, m, q(q(o.file)), m)
+		return fmt.Sprintf(`if [ -f %s ]; then if old_root "chmod $(cat %s) "%s; then rm -f %s; else warn %s; bad=1; fi; fi`, m, m, q(q(o.file)), m, notBack(o.file))
 	}
 	bak := st("jobs-bak", "/"+key(o.file))
-	return fmt.Sprintf(`[ -f %s ] && old_root %s <%s && rm -f %s || true`, bak, q("cat >"+q(o.file)), bak, bak)
+	return fmt.Sprintf(`if [ -f %s ]; then if old_root %s <%s; then rm -f %s; else warn %s; bad=1; fi; fi`, bak, q("cat >"+q(o.file)), bak, bak, notBack(o.file))
 }
+
+func notBack(what string) string { return q("could not enable " + what + " on the old server again") }

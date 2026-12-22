@@ -323,6 +323,7 @@ func Undo(root string, api NPM, appliedFile string) ([]string, []error) {
 	}
 	var done []string
 	var errs []error
+	isDone := map[string]bool{}
 	for _, f := range rec.Files {
 		real, err := resolveIn(root, f.Path)
 		if err != nil {
@@ -381,6 +382,7 @@ func Undo(root string, api NPM, appliedFile string) ([]string, []error) {
 		}
 		os.Remove(f.Backup) // restored: a leftover backup would later be taken for the original of a newer file
 		done = append(done, f.ChangeIDs...)
+		isDone[f.Path] = true
 	}
 	for _, c := range rec.NPM {
 		if api == nil {
@@ -403,12 +405,40 @@ func Undo(root string, api NPM, appliedFile string) ([]string, []error) {
 			continue
 		}
 		done = append(done, c.ID)
+		isDone[c.ID] = true
 	}
 	sort.Strings(done)
-	if len(errs) == 0 {
-		os.Remove(appliedFile) // everything is back: the record would only mislead a second undo
+	// Forget what is back: it would be shown as applied, and a second undo would trip over it.
+	left := Applied{SchemaVersion: rec.SchemaVersion}
+	for _, f := range rec.Files {
+		if !isDone[f.Path] {
+			left.Files = append(left.Files, f)
+		}
+	}
+	for _, c := range rec.NPM {
+		if !isDone[c.ID] {
+			left.NPM = append(left.NPM, c)
+		}
+	}
+	if len(left.Files)+len(left.NPM) == 0 {
+		os.Remove(appliedFile)
+	} else if len(done) > 0 {
+		if err := saveApplied(appliedFile, &left); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return done, errs
+}
+
+// ForgetOverwritten sets the record of applied changes aside when marker is newer. The marker is the
+// one the migration script leaves after its final copy, which replaces the changed files with the old
+// server's: after a rollback and a second cutover nothing in the record is still in place.
+func ForgetOverwritten(appliedFile, marker string) {
+	m, err1 := os.Lstat(marker)
+	a, err2 := os.Lstat(appliedFile)
+	if err1 == nil && err2 == nil && m.ModTime().After(a.ModTime()) {
+		os.Rename(appliedFile, appliedFile+".overwritten-"+time.Now().UTC().Format("20060102T150405Z"))
+	}
 }
 
 func loadApplied(f string) (*Applied, error) {

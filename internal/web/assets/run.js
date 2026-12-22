@@ -170,6 +170,7 @@ function scriptCmd(p, a) {
   return 'sudo ' + (s.startsWith('/') || s.startsWith('./') ? s : './' + s) + ' ' + a;
 }
 function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function cutStarted(p) { return p.steps.some((s) => s.phase === 'cutover' && s.status !== 'pending'); }
 function nextPhase(p) {
   for (const [ph] of PHASES) {
     const st = p.steps.filter((s) => s.phase === ph);
@@ -210,7 +211,7 @@ function nowProgress(p) {
     if (n || (rv && rv.configured && rv.can_build && !rv.has_plan)) return nowBox({ title: 'Verification passed. Review the copied config', text: n ? n + ' place' + (n > 1 ? 's' : '') + ' in the config still point' + (n > 1 ? '' : 's') + ' at the old server.' : 'Check whether the copied config still mentions the old server\'s address.', link: ['#review', 'Open Review'], next: 'test the copies and move DNS (see Finish).' });
     return nowBox({ title: 'Verification passed. See what is left for you', text: 'The apps run here. Testing, DNS and the scheduled jobs are up to you.', link: ['#finish', 'Open Finish'] });
   }
-  if (none && ph === 'verify') return nowBox({ warn: true, title: 'Not verified: no app was started here', text: none, where: 'new', cmd: scriptCmd(p, 'rollback-old'), next: 'scan the old server again with sudo while its apps are running, save the selection and generate a new script.' });
+  if (none && ph && cutStarted(p)) return nowBox({ warn: true, title: ph === 'verify' ? 'Not verified: no app was started here' : 'Go back: this script starts no app here', text: none, where: 'new', cmd: scriptCmd(p, 'rollback-old'), next: 'scan the old server again with sudo while its apps are running, save the selection and generate a new script.' });
   if (none) return nowBox({ warn: true, title: 'Stop: this script would start no app', text: none, where: 'old', cmd: 'sudo ./hopover scan', next: 'open the selection page again, save, and generate a new script. Only if the apps are meant to stay stopped, go on with ' + scriptCmd(p, ph) + '.' });
   if (!ph) return nowBox({ wait: true, title: 'Waiting for the script', text: 'No steps are known yet.' });
   const bad = p.steps.find((s) => s.status === 'failed'), cut = p.steps.find((s) => s.status === 'interrupted');
@@ -420,8 +421,7 @@ function progressView() {
     hero, p.verified ? null : checksPanel(p), manualPanel(p), stepsPanel(p),
     h('p', { class: 'muted small pausenote', text: 'There is no pause button: a copy cannot be paused safely. Ctrl-C in the terminal stops the script at a safe point, and the same command resumes it.' }),
   ];
-  const cutStarted = p.steps.some((s) => s.phase === 'cutover' && s.status !== 'pending');
-  return h('div', { class: 'grid' }, h('div', { class: 'col' }, col), h('div', { class: 'col side' }, sidePanels(p), cutStarted && !p.running && !(p.plan && p.plan.warning) ? wrongPanel(p) : null));
+  return h('div', { class: 'grid' }, h('div', { class: 'col' }, col), h('div', { class: 'col side' }, sidePanels(p), cutStarted(p) && !p.running && !(p.plan && p.plan.warning) ? wrongPanel(p) : null));
 }
 
 // ---- review view ------------------------------------------------------------
@@ -633,15 +633,19 @@ async function poll(force) {
     // a question that went away or changed closes the approval dialog
     const key = p.approval ? p.approval.run_id + p.approval.id : '';
     if (S.dlg && S.dlg.key && S.dlg.key !== key) { closeDialog(false); showBanner('apchg', 'info', 'That question was answered or has changed. Nothing was approved from this dialog.'); }
-    if (key && key !== S.lastApproval) { say('The script is waiting for your approval.'); S.notice = ''; }
+    const asks = key && key !== S.lastApproval;
+    if (asks) { say('The script is waiting for your approval.'); S.notice = ''; }
     if (!key && S.lastApproval) { clearBanner('apchg'); }
     S.lastApproval = key;
     clearBanner('poll');
     renderNav();
     // Redraw only when something changed, so that nothing moves under the mouse for no reason.
     const seen = JSON.stringify({ ...p, now: '', old: { ...p.old, checked_at: '' } });
-    const same = !force && seen === S.seen && !(p.pair && p.pair.state === 'waiting'); S.seen = seen;
-    if (!same && S.view !== 'review' && !String(window.getSelection() || '')) { const fo = document.activeElement; if (!(fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea'))) render(false); }
+    const same = !force && seen === S.seen && !(p.pair && p.pair.state === 'waiting');
+    const fo = document.activeElement, typing = fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea');
+    // Selected text or typing holds a redraw back until it ends (S.seen stays old, so the next poll
+    // tries again). A new question from the script is shown at once.
+    if (!same && S.view !== 'review' && !typing && (asks || force || !String(window.getSelection() || ''))) { S.seen = seen; render(false); }
   } catch (e) { if (!e.expired) showBanner('poll', 'warn', 'Cannot reach Hopover on this server right now. Retrying.'); }
 }
 

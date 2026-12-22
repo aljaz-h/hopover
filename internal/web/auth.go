@@ -10,16 +10,26 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"sync"
 	"time"
 )
 
-const cookieName = "hopover_session"
+// cookieName includes the port. Browsers share cookies between all ports of 127.0.0.1, so with one
+// name the page of the old server and the page of the new one would sign each other out.
+func cookieName(r *http.Request) string {
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil || !rePort.MatchString(port) {
+		port = "80"
+	}
+	return "hopover_session_" + port
+}
 
 // Auth issues one-time access links and tracks sessions. A link works once
 // and only until TokenTTL passes unused. A session ends after Idle without a
-// request, or Absolute after it began.
+// request, or Absolute after it began. An open page refreshes itself, which counts as a request:
+// it must not sign the user out in the middle of a long copy.
 type Auth struct {
 	TokenTTL time.Duration
 	Idle     time.Duration
@@ -82,10 +92,10 @@ func (a *Auth) Redeem(token string) (cookie string, ok bool) {
 	return c, true
 }
 
-// Expired reports whether the request carried a session cookie that is no
+// Lookup returns the request's session, and whether it carried a session cookie that is no
 // longer valid (as opposed to carrying none).
 func (a *Auth) Lookup(r *http.Request) (s *Session, hadCookie bool) {
-	ck, err := r.Cookie(cookieName)
+	ck, err := r.Cookie(cookieName(r))
 	if err != nil || ck.Value == "" {
 		return nil, false
 	}
@@ -106,8 +116,8 @@ func (a *Auth) Lookup(r *http.Request) (s *Session, hadCookie bool) {
 }
 
 // SetCookie starts the browser session.
-func (a *Auth) SetCookie(w http.ResponseWriter, cookie string) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: cookie, Path: "/", HttpOnly: true,
+func (a *Auth) SetCookie(w http.ResponseWriter, r *http.Request, cookie string) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName(r), Value: cookie, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(a.Absolute / time.Second)})
 }
 
@@ -115,7 +125,7 @@ type ctxKey struct{}
 
 // RequireSession wraps an API handler: no valid session gives 401 with a
 // machine-readable reason. POST requests must also carry the session's CSRF
-// token in X-CSRF-Token and a JSON content type.
+// token in X-CSRF-Token (another site cannot read it, nor send that header here).
 func (a *Auth) RequireSession(next func(w http.ResponseWriter, r *http.Request, s *Session)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, had := a.Lookup(r)

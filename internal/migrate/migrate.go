@@ -70,19 +70,39 @@ func okPath(p string) bool {
 	return true
 }
 
-// Paths that are never copied: system directories, kernel views, docker's own state.
-var denyExact = map[string]bool{"/etc": true, "/usr": true, "/var": true, "/home": true, "/root": true, "/opt": true, "/srv": true, "/lib": true, "/bin": true, "/sbin": true, "/boot": true}
-var denyPrefix = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/var/run", "/var/lib/docker", "/usr/bin", "/usr/sbin", "/usr/lib", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssh", "/etc/shadow", "/etc/passwd"}
+// Paths that are never copied: system folders, what decides who can log in or become root, kernel
+// views and docker's own state. A container may mount any of them (/etc/localtime, /etc/hosts,
+// /var/log), and copying them would break this server or replace its accounts and login keys.
+// denyExact names folders whose contents may be copied one by one, but never as a whole.
+var denyExact = set("/etc", "/usr", "/var", "/home", "/root", "/opt", "/srv", "/lib", "/bin", "/sbin", "/boot", "/mnt", "/media", "/tmp", "/var/tmp",
+	"/var/lib", "/var/log", "/var/cache", "/var/spool", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/usr/share")
+var denyPrefix = []string{"/proc", "/sys", "/dev", "/run", "/boot", "/var/run", "/snap", "/lost+found",
+	"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/share/zoneinfo", "/usr/share/ca-certificates", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+	"/var/lib/docker", "/var/lib/containerd", "/var/lib/hopover", "/var/lib/dpkg", "/var/lib/apt", "/var/lib/systemd", "/var/lib/cloud", "/var/lib/snapd", "/var/lib/dbus", "/var/spool/cron",
+	"/etc/ssh", "/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/passwd", "/etc/passwd-", "/etc/group", "/etc/group-", "/etc/subuid", "/etc/subgid",
+	"/etc/sudoers", "/etc/sudoers.d", "/etc/pam.d", "/etc/security", "/etc/polkit-1", "/etc/nsswitch.conf", "/etc/login.defs", "/etc/shells",
+	"/etc/hostname", "/etc/hosts", "/etc/resolv.conf", "/etc/machine-id", "/etc/fstab", "/etc/crypttab", "/etc/mtab", "/etc/netplan", "/etc/network", "/etc/NetworkManager", "/etc/ufw", "/etc/iptables", "/etc/nftables.conf",
+	"/etc/systemd", "/etc/init.d", "/etc/rc.local", "/etc/crontab", "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
+	"/etc/apt", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/ld.so.preload", "/etc/ld.so.cache", "/etc/profile", "/etc/profile.d", "/etc/environment", "/etc/bash.bashrc",
+	"/etc/localtime", "/etc/timezone", "/etc/os-release", "/etc/docker", "/etc/cloud", "/etc/ssl/certs", "/etc/ca-certificates", "/etc/ca-certificates.conf"}
+
+func set(ps ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, p := range ps {
+		m[p] = true
+	}
+	return m
+}
 
 // Copyable reports whether Hopover would ever copy p (not a system path).
 func Copyable(p string) bool { return copyable(p) }
 
 func copyable(p string) bool {
-	if !okPath(p) || denyExact[p] {
+	if !okPath(p) || denyExact[p] || strings.Contains(p+"/", "/.ssh/") {
 		return false
 	}
 	for _, d := range denyPrefix {
-		if p == d || strings.HasPrefix(p, d+"/") {
+		if under(p, d) {
 			return false
 		}
 	}
@@ -110,6 +130,7 @@ type gen struct {
 	manual []string
 	notes  []string
 
+	vols   []report.Volume // volumes that are copied
 	pgData map[string]bool // paths restored from a dump, never copied raw
 }
 
@@ -177,6 +198,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	pgs := g.pickPostgres()
 	paths := g.copyPaths()
 	vols := g.pickVolumes()
+	g.vols = vols
 	nets := g.pickNetworks()
 	imgs := g.pickImages()
 	jobs := g.pickJobs()
@@ -216,7 +238,10 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  [ -d /var/lib/docker ] && avail=$(df -P -B1 /var/lib/docker | awk 'NR==2{print $4}')")
 	p("  if [ \"$avail\" -lt $(( NEED_BYTES + NEED_BYTES / 5 )) ]; then die \"not enough free disk: need about $(( (NEED_BYTES + NEED_BYTES / 5) / 1048576 )) MiB, have $(( avail / 1048576 )) MiB\"; fi")
 	for _, c := range paths {
-		p("  [ ! -e %s ] || warn %s", q(c), q(c+" already exists on this server: the copy will merge into it"))
+		p("  note_existing %s", q(c))
+	}
+	for _, v := range vols {
+		p("  note_existing %s", q(v.Mountpoint))
 	}
 	for _, port := range ports {
 		p("  if ss -H -ltn 'sport = :%d' 2>/dev/null | grep -q .; then warn 'port %d is already in use on this server'; fi", port, port)
@@ -304,6 +329,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 
 	// ---- cutover ----
 	p("step_cut_disable_jobs() {")
+	p("  rm -f \"$STATE/manual-disable\"")
 	for i, j := range jobs.disable {
 		p("  %s", j.disableCmd(i))
 	}
@@ -313,8 +339,9 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  downtime_start")
 	p("  : >>\"$STATE/stopped-containers\"")
 	for _, c := range g.stopList(false) {
-		p("  old_root %s || die %s", q("docker stop -t 30 "+q(c)), q("could not stop "+c+" on the old server"))
+		// Recorded first: if the connection drops right after the stop, rollback still knows about it.
 		p("  echo %s >>\"$STATE/stopped-containers\"", q(c))
+		p("  old_root %s || die %s", q("docker stop -t 30 "+q(c)), q("could not stop "+c+" on the old server"))
 	}
 	p("  :")
 	p("}")
@@ -329,8 +356,8 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("step_cut_stop_db() {")
 	p("  downtime_start")
 	for _, c := range g.stopList(true) {
-		p("  old_root %s || die %s", q("docker stop -t 60 "+q(c)), q("could not stop "+c+" on the old server"))
 		p("  echo %s >>\"$STATE/stopped-containers\"", q(c))
+		p("  old_root %s || die %s", q("docker stop -t 60 "+q(c)), q("could not stop "+c+" on the old server"))
 	}
 	p("  :")
 	p("}")
@@ -353,15 +380,19 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	for i, pg := range pgs {
 		pr := g.projByName(pg.Project)
 		p("step_start_restore_pg%d() {", i+1)
+		p("  # Checked again here: everything in the new database is dropped before the dump goes in.")
+		p("  tail -n 3 \"$STATE/dumps/pg%d.sql\" 2>/dev/null | grep -q 'PostgreSQL database cluster dump complete' || die \"the saved dump $STATE/dumps/pg%d.sql is missing or incomplete; the new database was not touched\"", i+1, i+1)
 		p("  %s up -d --no-deps %s >>\"$STATE/logs/docker.log\" 2>&1", pr.fn(), q(pg.Service))
 		p("  local c; c=$(%s ps -q %s | head -n1); [ -n \"$c\" ] || die 'database container did not start'", pr.fn(), q(pg.Service))
 		p("  pg_wait \"$c\"")
 		p("  # Start from a clean cluster so a repeated restore cannot double the rows of tables without a primary key.")
-		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' >>\"$STATE/logs/pg-restore%d.out\" 2>&1 <<'HOPOVER_SQL' || true", i+1)
-		p("select pg_terminate_backend(pid) from pg_stat_activity where datname is not null and datname <> 'postgres' and pid <> pg_backend_pid();")
-		p("select format('drop database if exists %%I', datname) from pg_database where not datistemplate and datname <> 'postgres' \\gexec")
+		p("  # That includes the database called postgres: an app without POSTGRES_DB keeps its tables there.")
+		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d template1' >>\"$STATE/logs/pg-restore%d.out\" 2>&1 <<'HOPOVER_SQL' || die 'could not empty the new PostgreSQL before the restore'", i+1)
+		p("select pg_terminate_backend(pid) from pg_stat_activity where datname is not null and pid <> pg_backend_pid();")
+		p("select format('drop database if exists %%I', datname) from pg_database where not datistemplate \\gexec")
+		p("select 'create database postgres' where not exists (select 1 from pg_database where datname = 'postgres') \\gexec")
 		p("HOPOVER_SQL")
-		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' <\"$STATE/dumps/pg%d.sql\" >\"$STATE/logs/pg-restore%d.out\" 2>\"$STATE/logs/pg-restore%d.err\" || true", i+1, i+1, i+1)
+		p("  docker exec -i \"$c\" sh -c 'psql -q -U \"${POSTGRES_USER:-postgres}\" -d postgres' <\"$STATE/dumps/pg%d.sql\" >\"$STATE/logs/pg-restore%d.out\" 2>\"$STATE/logs/pg-restore%d.err\" || die 'the restore was cut off before the end of the dump (see the PostgreSQL container log); run the same command again'", i+1, i+1, i+1)
 		p("  if grep -E '^psql:.*ERROR' \"$STATE/logs/pg-restore%d.err\" | grep -vqE 'already exists|cannot be dropped|current user cannot be dropped'; then die \"restore reported errors: see $STATE/logs/pg-restore%d.err (it may contain data fragments; do not share it)\"; fi", i+1, i+1)
 		p("}")
 	}
@@ -410,7 +441,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	}
 	for _, s := range g.sqliteFiles() {
 		if !strings.HasSuffix(s, "-wal") && !strings.HasSuffix(s, "-shm") && !strings.HasSuffix(s, "-journal") {
-			p("  if [ ! -f %s ]; then check skip %s", q(s), q("SQLite "+s+": the file is not on this server (it was gone on the old one at the final copy)"))
+			p("  if [ ! -f %s ]; then check skip %s", q(s), q("SQLite "+s+": the file is not on this server (the old server no longer had it at the final copy, or it was removed here)"))
 			p("  elif ! command -v sqlite3 >/dev/null 2>&1; then check skip %s", q("SQLite "+s+": the sqlite3 program is not installed here"))
 			p("  elif [ \"$(sqlite3 -readonly %s 'PRAGMA integrity_check;' 2>/dev/null)\" = ok ]; then check ok %s; else check bad %s; fi", q(s), q("SQLite integrity "+s), q("SQLite integrity check failed: "+s))
 		}
@@ -451,6 +482,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("  phase_start")
 	p("}")
 	p("phase_start() {")
+	p("  [ -e \"$STATE/done/cut-final-sync\" ] || die 'the final copy of the cutover has not run, so the old apps may still be live. Run: cutover'")
 	p("  confirm 'START: copies run here now. Until DNS moves they can talk to live external services (mail, webhooks, payment APIs). Continue?' start")
 	for i := range pgs {
 		rs("start", fmt.Sprintf("start-restore-pg%d", i+1), fmt.Sprintf("restore PostgreSQL %d", i+1), fmt.Sprintf("step_start_restore_pg%d", i+1))
@@ -465,6 +497,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("")
 
 	p("enable_jobs() {")
+	p("  [ -e \"$STATE/done/cut-disable-jobs\" ] || die 'the jobs are still enabled on the old server (no cutover, or it was rolled back): they would run twice'")
 	p("  confirm 'Enable the saved jobs on THIS server? Do this only after testing the copies and moving DNS.'")
 	for _, j := range jobs.install {
 		p("  %s", j)
@@ -478,6 +511,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("")
 
 	p("rollback_old() {")
+	p("  local bad=0")
 	p("  setup_ssh; pin_host_key")
 	p("  confirm \"ROLLBACK: stops the copies started on THIS server, then restarts the containers and re-enables the jobs that were stopped on $OLD_HOST. Data on this server is kept.\"")
 	p("  # Never two live copies: the new ones stop first (docker stop only; nothing is removed).")
@@ -491,10 +525,12 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	}
 	p("    rm -f \"$STATE/jobs-enabled\"; log 'the jobs enabled on this server were removed again'")
 	p("  fi")
-	p("  if [ -f \"$STATE/stopped-containers\" ]; then tac \"$STATE/stopped-containers\" | while IFS= read -r c; do old_root \"docker start '$c'\" </dev/null || warn \"could not start $c\"; done; fi")
+	p("  restart_old")
 	for i, j := range jobs.disable {
 		p("  %s", j.restoreCmd(i))
 	}
+	p("  # Keep every record until all of it is back, or a second rollback would not know what is missing.")
+	p("  [ \"$bad\" = 0 ] || die 'the old server is not fully restored (see the warnings above). Fix the cause and run rollback-old again'")
 	p("  # Forget the cutover and start steps so a second cutover dumps, copies and restores afresh.")
 	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\" \"$STATE/downtime-start\" \"$STATE/downtime-end\" \"$STATE/checks.tsv\"")
 	p("  # The event log only grows: say that these steps are undone, so the page does not show them as done.")
@@ -616,7 +652,6 @@ func b2i(b bool) int {
 	return 0
 }
 
-// safeComment strips anything that could end a comment line or hide text.
 // oneLine keeps s on one line of a quoted heredoc; the page redacts and escapes it again.
 func oneLine(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -632,6 +667,7 @@ func oneLine(s string) string {
 // check would pass because there is nothing to check (found in the rehearsal on real VMs).
 func (g *gen) nothingToStart() string {
 	n := 0
+	handled := len(g.projs)
 	for _, p := range g.r.ComposeProjects {
 		if g.sel[p.ID] {
 			n++
@@ -645,9 +681,13 @@ func (g *gen) nothingToStart() string {
 	if n == 0 {
 		return ""
 	}
+	if handled == 0 {
+		return fmt.Sprintf("no app will be started on the new server: Hopover does not start any of the %d selected project(s) itself. The list of work to do by hand says why.", n)
+	}
 	return fmt.Sprintf("no app will be started on the new server: none of the %d selected project(s) has a running container that Hopover can start here, according to the scan of %s. If your apps are running, that scan is wrong: run sudo hopover scan on the old server again, save the selection and generate a new script.", n, g.r.GeneratedAt)
 }
 
+// safeComment strips anything that could end a comment line or hide text.
 func safeComment(s string) string {
 	var b strings.Builder
 	for _, r := range s {

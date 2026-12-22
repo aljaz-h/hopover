@@ -120,7 +120,7 @@ missing.
 <summary><b>Access and security of the page</b></summary>
 
 - One-time link that works once and expires after 10 minutes unused.
-- HttpOnly, SameSite=Strict session cookie; idle timeout 30 minutes, 8 hours at most.
+- HttpOnly, SameSite=Strict session cookie; it ends 30 minutes after the page was closed, and after 8 hours at most.
 - CSRF token on every POST; Host and Origin checks against DNS rebinding.
 - Strict Content-Security-Policy with no inline script or style, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
 - Fonts (Poppins, JetBrains Mono) and all assets are embedded; the page loads nothing from outside.
@@ -202,7 +202,9 @@ new server, add its public half to the old server's `authorized_keys`, copy
 | `start`, `verify`, `status`, `reset-step ID` | re-run parts, list finished steps | |
 
 Steps are recorded under `/var/lib/hopover/done`; finished steps are skipped on a
-re-run. `--delete` only removes files on the **new** server during the final sync.
+re-run. `--delete` only removes files on the **new** server during the final sync, and never in a
+folder or volume that already had files there before the migration. System paths (accounts, sudo, ssh
+keys, cron, network, systemd) are never copied, even when a container mounts them.
 The script pins the old server's SSH host key, holds no secret values, refuses to
 start a second run while one is active, and never enables scheduled jobs by itself.
 Anything it will not do (Portainer stacks, `docker run` containers, host

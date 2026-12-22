@@ -199,7 +199,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			web.GatePage(w, web.GateUsed)
 			return
 		}
-		s.auth.SetCookie(w, c)
+		s.auth.SetCookie(w, r, c)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -518,7 +518,7 @@ func lostContainers(old, nw *report.Report) error {
 		return errors.New("the new scan could not reach Docker, so it would lose every container. Check that Docker is running, then scan again")
 	}
 	if n := runningContainers(old); n > 0 && runningContainers(nw) == 0 {
-		return fmt.Errorf("the new scan found no running container; the previous report has %d. Start your apps and scan again. If they are meant to be stopped, run `sudo hopover scan` in the terminal instead", n)
+		return fmt.Errorf("the new scan found no running container; the previous report has %d. Start your apps and scan again. If they are meant to be stopped, run sudo hopover scan in the terminal instead", n)
 	}
 	return nil
 }

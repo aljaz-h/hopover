@@ -91,7 +91,7 @@ run_step() {
 # check ok|bad|skip|note TEXT: one result of the verification, in the log and in checks.tsv for the
 # page. "bad" makes the verification fail (step_verify's own variable); "skip" says what was not checked.
 check() {
-  printf '%s\t%s\n' "$1" "$2" >>"$STATE/checks.tsv"
+  printf '%s\t%s\n' "$1" "${2//[$'\t\r\n']/ }" >>"$STATE/checks.tsv"   # one line each, whatever a file is called
   case "$1" in
     ok) log "ok     $2";;
     bad) warn "$2"; bad=1;;
@@ -181,10 +181,29 @@ old_root() {
   if [ "$OLD_SUDO" = 1 ]; then old "sudo -n sh -c '${1//\'/\'\\\'\'}'"; else old "$1"; fi
 }
 
+# old_is FLAG PATH: `test FLAG PATH` on the old server. The answer is spelled out, so a dropped
+# connection or a refused sudo stops the step instead of being taken for "no, it is gone".
+old_is() {
+  local a
+  a="$(old_root "if test $1 '${2//\'/\'\\\'\'}'; then echo yes; else echo no; fi")" || a=""
+  case "$a" in *yes) return 0;; *no) return 1;; esac
+  die "the old server did not answer while looking at $2. Run the same command again"
+}
+
+# note_existing PATH: something is already at a place Hopover will copy to. The final copy must not
+# delete files there that never came from the old server. Runs before the first copy only.
+note_existing() {
+  [ -e "$1" ] || return 0
+  if [ -d "$1" ] && [ -z "$(ls -A -- "$1" 2>/dev/null | head -n1)" ]; then return 0; fi
+  warn "$1 already exists on this server: files with the same name are replaced by the old server's, other files are kept"
+  printf '%s\n' "$1" >>"$STATE/pre-existing"
+}
+
 # copy_from_old PATH [EXCLUDE_ABS_PATH...]: pull a file or directory from the
 # old server to the same absolute path here. Read-only on the old server.
 # With FINAL=1 (after the old apps are stopped) files that vanished on the old
-# side are removed HERE, never there.
+# side are removed HERE, never there. In a folder that existed here before the migration only stale
+# SQLite side files are removed (applying one to a newer database would damage it).
 copy_from_old() {
   local p="$1" x rel args=() isdir=0
   shift
@@ -192,11 +211,16 @@ copy_from_old() {
   for x in "$@"; do
     case "$x" in "$p"/*) args+=(--exclude="/${x#"$p"/}");; esac
   done
-  if old_root "test -d '${p//\'/\'\\\'\'}'"; then isdir=1; fi
+  # A home folder: this server's own login keys stay, or you could be locked out.
+  case "$p" in /home/*/*) ;; /home/*) args+=(--exclude=/.ssh);; esac
+  if old_is -d "$p"; then isdir=1; fi
   log "  rsync $p"; event note "${CURRENT_STEP:-}" "copying $p"
   if [ "$isdir" = 1 ]; then
     mkdir -p -- "$p"
-    [ "${FINAL:-0}" = 1 ] && args+=(--delete)
+    if [ "${FINAL:-0}" = 1 ]; then
+      args+=(--delete)
+      if grep -qxF -- "$p" "$STATE/pre-existing" 2>/dev/null; then args+=('--filter=R *-wal' '--filter=R *-shm' '--filter=R *-journal' '--filter=P *'); fi
+    fi
     rsync -s -aHAX --numeric-ids --partial --info=stats1,progress2 "${args[@]}" -e "$STATE/ssh" -- "$OLD_USER@$OLD_HOST:$p/" "$p/" >>"$STATE/logs/rsync.log" 2>&1 || rsync_rc $? "$p" || return $?
   else
     mkdir -p -- "$(dirname -- "$p")"
@@ -208,7 +232,7 @@ copy_from_old() {
 # (SQLite -wal/-shm/-journal after the app stopped). If it is gone on the old
 # server, a stale copy here is removed: it must never be applied to a newer DB.
 copy_maybe() {
-  if old_root "test -e '${1//\'/\'\\\'\'}'"; then copy_from_old "$1"; else rm -f -- "$1"; fi
+  if old_is -e "$1"; then copy_from_old "$1"; else rm -f -- "$1"; fi
 }
 
 # rsync exit 24 means files vanished while copying: normal while apps run.
@@ -257,12 +281,32 @@ wait_ready() {              # wait_ready CONTAINER: healthy, or running for 5s i
 }
 
 pg_wait() {                 # pg_wait CONTAINER
+  # Over TCP: while the image sets up a new data folder it runs a temporary server that listens only
+  # on the socket, and restarts it. A restore started then would be cut off. Fall back to the socket
+  # after 30 s for a server that is configured without TCP.
   local i
   for i in $(seq 1 60); do
-    docker exec "$1" sh -c 'pg_isready -q -U "${POSTGRES_USER:-postgres}"' >/dev/null 2>&1 && return 0
+    docker exec "$1" sh -c 'pg_isready -q -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}"' >/dev/null 2>&1 && return 0
+    [ "$i" -gt 15 ] && docker exec "$1" sh -c 'pg_isready -q -U "${POSTGRES_USER:-postgres}"' >/dev/null 2>&1 && return 0
     sleep 2
   done
   die "PostgreSQL in $1 did not become ready"
+}
+
+# restart_old: start what the cutover stopped, last stopped first. Sets bad=1 (rollback_old's own
+# variable) when a container that is still there could not be started.
+restart_old() {
+  local c rc
+  [ -f "$STATE/stopped-containers" ] || return 0
+  while IFS= read -r c; do
+    rc=0
+    old_root "n=\$(docker ps -a --format '{{.Names}}') || exit 1; printf '%s\\n' \"\$n\" | grep -qxF '$c' || exit 3; docker start '$c' >/dev/null" </dev/null || rc=$?
+    case "$rc" in
+      0) ;;
+      3) warn "$c is no longer on the old server, so it was not started";;
+      *) warn "could not start $c on the old server"; bad=1;;
+    esac
+  done < <(tac "$STATE/stopped-containers" | awk '!seen[$0]++')
 }
 
 status_cmd() {

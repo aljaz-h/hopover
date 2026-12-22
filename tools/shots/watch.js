@@ -90,6 +90,19 @@ fs.writeFileSync(planFile, JSON.stringify({ schema_version: 1, created_at: '2026
     let t = await show('progress', { upto: 'jobs-pending', ask: 'cutover' }); await shot('w02-approve-cutover');
     check(/Stops \(\d\).*app1-web-1/.test(t) && /Starts \(\d\).*app1\/web/.test(t) && /legacy-redis/.test(t), 'before approving, the page lists what stops, what starts and the manual work', t);
     check(await pg.locator('.now').count() === 0, 'the approval is the only thing to do');
+    // Text left selected must not hide what happens next.
+    await show('progress', { upto: 'jobs-pending' });
+    await pg.evaluate(() => getSelection().selectAllChildren(document.querySelector('.now .cmd')));
+    state({ upto: 'jobs-pending', running: true });
+    await pg.waitForTimeout(2600);
+    check(/migrate\.sh cutover/.test(await now()), 'selected text is not pulled away by a refresh');
+    await pg.evaluate(() => getSelection().removeAllRanges());
+    await pg.waitForFunction(() => /script is working/.test(document.querySelector('.now').textContent), null, { timeout: 5000 }).catch(() => {});
+    check(/script is working/.test(await now()), 'the held back refresh happens once nothing is selected', await now());
+    await pg.evaluate(() => getSelection().selectAllChildren(document.querySelector('.now')));
+    state({ upto: 'jobs-pending', ask: 'cutover' });
+    check(await pg.waitForSelector('.approval', { timeout: 5000 }).then(() => true, () => false), 'a question from the script is shown even while text is selected');
+    await pg.evaluate(() => getSelection().removeAllRanges());
     await show('progress', { upto: 'packages', running: true });
     check(/Nothing to do right now/i.test(await now()), 'while it runs there is nothing to do', await now());
     await show('progress', { upto: 'copy-first', fail: 'volumes' }); await shot('w03-step-failed');
@@ -99,6 +112,8 @@ fs.writeFileSync(planFile, JSON.stringify({ schema_version: 1, created_at: '2026
     check(/Do not approve yet/.test(t) && /Starts nothing/.test(t), 'a script that starts nothing: the page says not to approve', t);
     await show('progress', { m: bad, upto: 'jobs-pending' });
     check(/OLD server/.test(await now()) && /hopover scan/.test(await now()), 'a script that starts nothing: scan the OLD server again', await now());
+    await show('progress', { m: bad, upto: 'cut-stop-apps', fail: 'cut-stop-db' });
+    check(/rollback-old/.test(await now()) && !/hopover scan/.test((await now()).split('After that')[0].replace(/run sudo hopover scan on the old server/, '')), 'nothing to start, but old apps already stopped: rollback comes first', await now());
     const last = (m) => { const a = m.steps.trim().split('\n'); return a[a.length - 2].split('\t')[0]; };
     t = await show('progress', { m: bad, upto: last(bad), fail: 'verify', checks: 'bad\tno app will be started on the new server\n' }); await shot('w05-not-verified');
     check(/Not verified: no app was started/.test(await now()) && /rollback-old/.test(await now()) && !/Verification passed/.test(t), 'nothing started: never "Verified"', t);

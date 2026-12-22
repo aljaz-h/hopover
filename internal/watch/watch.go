@@ -146,7 +146,7 @@ func clean(s string, n int) string {
 	}
 	out := redact.Text(b.String())
 	if len(out) > n {
-		out = out[:n]
+		out = strings.ToValidUTF8(out[:n], "")
 	}
 	return out
 }

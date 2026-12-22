@@ -76,11 +76,13 @@ exit 0
 # a real ssh reads (and so steals) the caller's stdin, e.g. inside a while-read loop
 [ -n "$HARNESS_NODRAIN" ] || cat >/dev/null 2>&1
 cmd="${@: -1}"
+# fail-ssh: commands containing this text lose their connection.
+if [ -s "$HARNESS_DIR/fail-ssh" ]; then case "$cmd" in *"$(cat "$HARNESS_DIR/fail-ssh")"*) exit 255;; esac; fi
 case "$cmd" in
   *pg_dumpall*) printf -- '--\n-- PostgreSQL database cluster dump\n--\nCREATE DATABASE app;\n--\n-- PostgreSQL database cluster dump complete\n--\n';;
   *"docker save"*) printf 'IMAGEDATA';;
-  *"test -d"*) case "$cmd" in *.db*|*.sqlite3*|*backup-db.sh*|*cleanup-tmp.sh*|*site-snapshot*) exit 1;; esac;;
-  *"test -e"*) case "$cmd" in *-wal*|*-shm*) exit 1;; esac;;
+  *"test -d"*) case "$cmd" in *.db*|*.sqlite3*|*backup-db.sh*|*cleanup-tmp.sh*|*site-snapshot*) echo no;; *) echo yes;; esac;;
+  *"test -e"*) case "$cmd" in *-wal*|*-shm*) echo no;; *) echo yes;; esac;;
   *"stat -c"*) cat "$HARNESS_DIR/mode.state" 2>/dev/null || echo 755;;
   *"chmod a-x"*) echo 644 >"$HARNESS_DIR/mode.state";;
   *"chmod 755"*|*'chmod "'*) echo 755 >"$HARNESS_DIR/mode.state";;
@@ -98,7 +100,7 @@ case "$1" in
   image|volume|network) case "$2" in inspect) exit 1;; esac;;
   compose) for a in "$@"; do last="$a"; done; case " $* " in *" ps -q "*) echo "cid-$last";; esac;;
   inspect) case "$*" in *Health*) echo healthy;; *) echo running;; esac;;
-  exec) case "$*" in *"count(*)"*) echo 1;; esac; cat >/dev/null 2>&1 </dev/null || true;;
+  exec) if [ -e "$HARNESS_DIR/fail-psql" ]; then case "$*" in *"psql -q"*"-d postgres") exit 2;; esac; fi; case "$*" in *"count(*)"*) echo 1;; esac; cat >/dev/null 2>&1 </dev/null || true;;
   load) cat >/dev/null;;
 esac
 exit 0
@@ -261,6 +263,13 @@ func TestHarnessFullFlowAndResume(t *testing.T) {
 		t.Error("rollback must let cutover run again")
 	}
 
+	// After a rollback the jobs run on the old server again: enabling them here would run them twice.
+	if out, err := h.run("", "enable-jobs", "--yes"); err == nil || !strings.Contains(out, "run twice") {
+		t.Errorf("enable-jobs after a rollback must be refused: %v\n%s", err, out)
+	}
+	if out, err := h.run("", "cutover", "--yes"); err != nil {
+		t.Fatalf("second cutover: %v\n%s", err, out)
+	}
 	// enable-jobs installs the saved definitions.
 	if out, err := h.run("", "enable-jobs", "--yes"); err != nil {
 		t.Fatalf("enable-jobs: %v\n%s", err, out)

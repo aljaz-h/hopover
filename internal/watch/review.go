@@ -91,6 +91,11 @@ func (s *Server) applyBlocked() string {
 
 func (s *Server) appliedPath() string { return s.rev.PlanPath + ".applied.json" }
 
+// forgetOverwritten: call it with revMu held.
+func (s *Server) forgetOverwritten() {
+	review.ForgetOverwritten(s.appliedPath(), filepath.Join(s.state, "done", "cut-final-sync"))
+}
+
 func (s *Server) reviewView() reviewOut {
 	out := reviewOut{Notes: []string{}, Changes: []changeOut{}, DNS: []review.DNSRecord{}}
 	s.dnsMu.Lock()
@@ -130,6 +135,10 @@ func (s *Server) reviewView() reviewOut {
 }
 
 func (s *Server) reviewState(w http.ResponseWriter, r *http.Request, _ *web.Session) {
+	if s.rev != nil && s.rev.PlanPath != "" && s.revMu.TryLock() {
+		s.forgetOverwritten()
+		s.revMu.Unlock()
+	}
 	web.JSON(w, http.StatusOK, s.reviewView())
 }
 
@@ -155,6 +164,7 @@ func (s *Server) reviewBuild(w http.ResponseWriter, r *http.Request, _ *web.Sess
 		return
 	}
 	defer s.revMu.Unlock()
+	s.forgetOverwritten()
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	p, err := s.rev.Build(ctx)
@@ -195,6 +205,7 @@ func (s *Server) reviewApply(w http.ResponseWriter, r *http.Request, _ *web.Sess
 		return
 	}
 	defer s.revMu.Unlock()
+	s.forgetOverwritten()
 	p, err := review.LoadPlan(s.rev.PlanPath)
 	if err != nil {
 		web.JSON(w, http.StatusConflict, map[string]string{"error": "no_plan", "message": "There is no plan to apply. Check the config first."})
@@ -265,6 +276,7 @@ func (s *Server) reviewUndo(w http.ResponseWriter, r *http.Request, _ *web.Sessi
 		return
 	}
 	defer s.revMu.Unlock()
+	s.forgetOverwritten()
 	p, err := review.LoadPlan(s.rev.PlanPath)
 	if err != nil {
 		web.JSON(w, http.StatusConflict, map[string]string{"error": "no_plan", "message": "There is no plan."})
