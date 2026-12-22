@@ -100,7 +100,7 @@ function showExpired() {
 }
 
 // ---- routing ----------------------------------------------------------------
-const VIEWS = ['review', 'progress', 'finish'];
+const VIEWS = ['progress', 'review', 'finish'];
 function route() {
   const v = (location.hash || '#progress').slice(1);
   S.view = VIEWS.includes(v) ? v : 'progress';
@@ -119,14 +119,8 @@ function renderNav() {
   if (!done) { fin.setAttribute('aria-disabled', 'true'); fin.setAttribute('tabindex', '-1'); fin.title = 'Available after verification passes'; }
   else { fin.removeAttribute('aria-disabled'); fin.removeAttribute('tabindex'); fin.removeAttribute('title'); }
   const mig = $('#nav-progress').querySelector('.n');
-  mig.textContent = done ? '✓' : '4';
+  mig.textContent = done ? '✓' : '2';
   $('#nav-progress').classList.toggle('done', done);
-  const pre = $('#nav-pre');
-  const prep = p ? p.steps.filter((s) => s.phase === 'prepare') : [];
-  const ok = prep.length > 0 && prep.every((s) => s.status === 'done' || s.status === 'skipped');
-  pre.classList.toggle('done', ok); pre.classList.toggle('off', !ok);
-  pre.querySelector('.n').textContent = ok ? '✓' : '2';
-  $('#nav-pre-sr').textContent = ok ? ', done' : ', not done yet';
   const nr = $('#nav-review'); const rv = S.rev;
   if (rv && rv.has_plan) { const left = rv.changes.filter((c) => c.applicable && !c.applied).length; nr.querySelector('.n').textContent = left ? '3' : '✓'; }
 }
@@ -139,14 +133,20 @@ function render(focus) {
   if (S.view === 'review') view = reviewView();
   else if (S.view === 'finish') view = finishView();
   else view = progressView();
+  // The page refreshes itself: keep the keyboard focus and the place in the log.
+  const at = document.activeElement, sig = (e) => e.id || e.textContent;
+  const keep = at && app.contains(at) ? [at.tagName, sig(at)] : null;
+  const log = app.querySelector('.log'), top = log ? log.scrollTop : 0;
   app.replaceChildren(view);
+  if (top && app.querySelector('.log')) app.querySelector('.log').scrollTop = top;
+  if (keep && !focus) { const e = [...app.querySelectorAll(keep[0])].find((x) => sig(x) === keep[1]); if (e) e.focus({ preventScroll: true }); }
   updateApplyBar();
   document.title = 'Hopover: ' + ({ review: 'review config', progress: 'migrate', finish: 'finish' })[S.view];
   if (focus) $('#main').focus({ preventScroll: true });
 }
 
 // ---- progress view ----------------------------------------------------------
-const PHASES = [['prepare', 'Pre-flight'], ['copy', 'First copy'], ['cutover', 'Cutover'], ['start', 'Start here'], ['verify', 'Verify']];
+const PHASES = [['prepare', 'Prepare'], ['copy', 'First copy'], ['cutover', 'Cutover'], ['start', 'Start here'], ['verify', 'Verify']];
 const ST = {
   done: ['good', '✓', 'Done'], skipped: ['good', '✓', 'Already done'], running: ['good', '●', 'Running'],
   failed: ['must', '!', 'Failed'], interrupted: ['warn', '!', 'Interrupted'], pending: ['', '○', 'Waiting'],
@@ -156,21 +156,93 @@ function stepBadge(st) { const [k, sym, w] = ST[st] || ST.pending; return badge(
 function overallStatus(p) {
   if (p.approval) return badge('warn', '!', 'Waiting for you');
   if (p.verified) return badge('good', '✓', 'Verified');
+  if (!p.running && p.steps.some((s) => s.phase === 'verify' && s.status === 'failed')) return badge('must', '!', 'Not verified');
   if (p.steps.some((s) => s.status === 'failed')) return badge('must', '!', 'Failed: fix and run again');
   if (p.running) return badge('good', '●', 'Running');
   if (p.steps.some((s) => s.status === 'interrupted')) return badge('warn', '!', 'Interrupted');
   return badge('', '■', 'Not running');
 }
 
-function nextCommand(p) {
-  const script = p.script || './migrate.sh';
-  const cmd = (a) => 'sudo ' + (script.startsWith('/') || script.startsWith('./') ? script : './' + script) + ' ' + a;
+// The next command to run, or null when every step is done. After the cutover the script can go on
+// from where it is with "start" or "verify"; nothing on the old server is touched again.
+function scriptCmd(p, a) {
+  const s = p.script || './migrate.sh';
+  return 'sudo ' + (s.startsWith('/') || s.startsWith('./') ? s : './' + s) + ' ' + a;
+}
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function nextPhase(p) {
   for (const [ph] of PHASES) {
-    if (ph === 'verify' || ph === 'start') continue;
     const st = p.steps.filter((s) => s.phase === ph);
-    if (st.length && !st.every((s) => s.status === 'done' || s.status === 'skipped')) return cmd(ph);
+    if (st.length && !st.every((s) => s.status === 'done' || s.status === 'skipped')) return ph;
   }
   return null;
+}
+
+// ---- "do this now": one box per page, always the same shape ---------------------
+function srvTag(where, host) { return h('span', { class: 'srv ' + where }, where === 'old' ? 'OLD server' : 'NEW server', host ? h('span', { class: 'mono', text: host }) : null); }
+function cmdBlock(where, cmd) {
+  return h('div', { class: 'cmdbox' },
+    h('div', { class: 'cmdhead' }, h('span', { class: 'small muted', text: 'Run in a terminal on the' }), srvTag(where, where === 'new' && S.prog ? S.prog.host : ''), copyBtn(cmd)),
+    h('pre', { class: 'cmd', tabindex: '0', 'aria-label': 'Command for the ' + where + ' server', text: cmd }));
+}
+function nowBox(o) {
+  return h('section', { class: 'panel now' + (o.warn ? ' warn' : ''), 'aria-label': 'Do this now' },
+    h('p', { class: 'nowlabel' }, o.warn ? '! ' : '', o.wait ? 'Nothing to do right now' : 'Do this now'),
+    h('h2', { text: o.title }), o.text ? h('p', { class: 'muted', text: o.text }) : null,
+    o.cmd ? cmdBlock(o.where, o.cmd) : null,
+    o.link ? h('p', null, h('a', { class: 'btn primary', href: o.link[0], text: o.link[1] })) : null,
+    o.next ? h('p', { class: 'small' }, h('strong', { text: 'After that: ' }), h('span', { class: 'muted', text: o.next })) : null);
+}
+const PHASE_TEXT = {
+  prepare: ['Prepare this server', 'Checks both servers, installs what is missing and fetches the images. The old server keeps running and is not changed.', 'the first copy.'],
+  copy: ['Make the first copy', 'Copies the files while the old apps keep running, so that the downtime later is short.', 'the cutover. It asks for your approval on this page.'],
+  cutover: ['Start the cutover', 'The command only asks at first: nothing stops until you approve it here or in the terminal.', 'approve on this page. The old apps stop, the last changes are copied and the apps start here.'],
+  start: ['Start the apps here', 'The old apps are stopped and the final copy is done, but the apps are not all running here yet.', 'the script verifies the result.'],
+  verify: ['Run the verification again', 'The apps were started here, but the verification has not passed.', 'the Finish page opens when it passes.'],
+};
+function reviewLeft() { const rv = S.rev; return rv && rv.has_plan ? rv.changes.filter((c) => c.applicable && !c.applied).length : 0; }
+function nowProgress(p) {
+  const ph = nextPhase(p);
+  const none = p.plan && p.plan.warning ? cap(p.plan.warning) : '';
+  if (p.running) return nowBox({ wait: true, title: 'The script is working', text: 'You can leave this page open or close it. The script does not depend on it.', next: (ph === 'cutover' || ph === 'start') ? 'the apps start here and the script verifies them.' : 'this box shows the next command when the script stops.' });
+  if (p.verified) {
+    const rv = S.rev, n = reviewLeft();
+    if (n || (rv && rv.configured && rv.can_build && !rv.has_plan)) return nowBox({ title: 'Verification passed. Review the copied config', text: n ? n + ' place' + (n > 1 ? 's' : '') + ' in the config still point' + (n > 1 ? '' : 's') + ' at the old server.' : 'Check whether the copied config still mentions the old server\'s address.', link: ['#review', 'Open Review'], next: 'test the copies and move DNS (see Finish).' });
+    return nowBox({ title: 'Verification passed. See what is left for you', text: 'The apps run here. Testing, DNS and the scheduled jobs are up to you.', link: ['#finish', 'Open Finish'] });
+  }
+  if (none && ph === 'verify') return nowBox({ warn: true, title: 'Not verified: no app was started here', text: none, where: 'new', cmd: scriptCmd(p, 'rollback-old'), next: 'scan the old server again with sudo while its apps are running, save the selection and generate a new script.' });
+  if (none) return nowBox({ warn: true, title: 'Stop: this script would start no app', text: none, where: 'old', cmd: 'sudo ./hopover scan', next: 'open the selection page again, save, and generate a new script. Only if the apps are meant to stay stopped, go on with ' + scriptCmd(p, ph) + '.' });
+  if (!ph) return nowBox({ wait: true, title: 'Waiting for the script', text: 'No steps are known yet.' });
+  const bad = p.steps.find((s) => s.status === 'failed'), cut = p.steps.find((s) => s.status === 'interrupted');
+  const [title, text, next] = PHASE_TEXT[ph];
+  if (bad && ph === 'verify') return nowBox({ warn: true, title: 'Verification did not pass', text: 'The list of checks below says what is wrong. Fix it, then verify again. To go back to the old server instead, see “If something is wrong”.', where: 'new', cmd: scriptCmd(p, 'verify'), next });
+  if (bad) return nowBox({ warn: true, title: 'A step failed: ' + (bad.desc || bad.id), text: 'Nothing on the old server was deleted. The log says why it failed. Fix the cause, then run the same command again: finished steps are skipped and the failed one is retried.', where: 'new', cmd: scriptCmd(p, ph) });
+  if (cut) return nowBox({ warn: true, title: 'The script was interrupted: ' + (cut.desc || cut.id), text: 'Nothing is lost. The same command goes on from this step.', where: 'new', cmd: scriptCmd(p, ph) });
+  return nowBox({ title, text, where: 'new', cmd: scriptCmd(p, ph), next });
+}
+function nowReview(rv) {
+  if (rv.apply_blocked) return nowBox({ title: 'Do the cutover first', text: 'You can read the proposed changes here, but they can only be applied after the cutover: its final copy replaces these files.', link: ['#progress', 'Go to Migrate'], next: 'come back here and apply them.' });
+  if (!rv.has_plan) return rv.can_build ? nowBox({ title: 'Press “Check the config” below', text: 'It only reads. It lists the places that still mention the old server.' }) : null;
+  const n = reviewLeft();
+  if (n) return nowBox({ title: 'Tick the changes you want and apply them', text: n + ' change' + (n > 1 ? 's' : '') + ' left to look at. Every changed file is backed up first, and you can undo.', next: 'restart the apps that read the changed files, then go to Finish.' });
+  return nowBox({ title: 'Nothing left to apply here', text: 'Go on with testing and DNS.', link: ['#finish', 'Open Finish'] });
+}
+
+const CHECK = { ok: ['good', '✓', 'Passed'], bad: ['must', '!', 'Problem'], skip: ['warn', '?', 'Not checked'], note: ['warn', '!', 'Look at this'] };
+function checksPanel(p) {
+  if (!p.checks || !p.checks.length) return null;
+  const n = (k) => p.checks.filter((c) => c.result === k).length;
+  const order = ['bad', 'skip', 'note', 'ok'];
+  const sum = [[n('ok'), 'passed'], [n('bad'), 'with a problem'], [n('skip'), 'not checked'], [n('note'), 'to look at']].filter(([x]) => x).map(([x, t]) => x + ' ' + t).join(', ');
+  return h('section', { class: 'panel', 'aria-label': 'What was verified' },
+    h('header', null, h('h2', { text: 'What was verified' }), h('p', { text: sum })),
+    h('ul', { class: 'rows plain' }, [...p.checks].sort((a, b) => order.indexOf(a.result) - order.indexOf(b.result)).map((c) => h('li', { class: 'crow' }, badge(...CHECK[c.result]), h('span', { text: cap(c.text) })))));
+}
+function manualPanel(p) {
+  if (!p.manual || !p.manual.length) return null;
+  return h('section', { class: 'panel', 'aria-label': 'Work for you' },
+    h('header', null, h('h2', null, 'Do these by hand ', h('span', { class: 'count', text: String(p.manual.length) })), badge('warn', '!', 'Not done by Hopover')),
+    h('ul', { class: 'notes' }, p.manual.map((m) => h('li', { class: 'note' }, h('p', { class: 'what', text: cap(m) })))));
 }
 
 function phaseBars(p) {
@@ -179,7 +251,7 @@ function phaseBars(p) {
     const n = st.length, d = st.filter((s) => s.status === 'done' || s.status === 'skipped').length;
     const pct = n ? Math.round((d / n) * 100) : 0;
     const fill = h('span', { class: 'fill' });
-    fill.dataset.w = String(pct);
+    fill.dataset.w = String(pct); fill.hidden = pct === 0;
     return h('li', { class: 'bar' + (n && d === 0 && !st.some((s) => s.status === 'running') ? ' off' : '') },
       h('span', { class: 'nm', text: name }),
       h('span', { class: 'track', role: 'progressbar', 'aria-label': name, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, fill),
@@ -190,13 +262,26 @@ function phaseBars(p) {
   return ul;
 }
 
+function names(a) { return a.length ? h('span', { class: 'mono small', text: a.join(', ') }) : h('span', { class: 'muted', text: 'nothing' }); }
+// What the script says it will do. An empty list here is the sign of a bad scan.
+function planList(p) {
+  if (!p.plan) return h('p', null, 'The script will ', h('strong', { text: 'stop the selected containers on the old server' }), ', dump the databases, do a final copy and start everything here.');
+  const line = (where, what, a) => h('li', null, h('div', { class: 'planwhat' }, srvTag(where), h('strong', { text: what + (a.length ? ' (' + a.length + ')' : '') })), names(a));
+  return h('div', { class: 'stack8' },
+    p.plan.warning ? h('div', { class: 'callout warn', role: 'alert' }, h('strong', { text: 'Do not approve yet' }), h('p', { text: cap(p.plan.warning) })) : null,
+    h('ul', { class: 'planlist' },
+      line('old', 'Stops', p.plan.stop), p.plan.dump.length ? line('old', 'Dumps PostgreSQL in', p.plan.dump) : null, line('new', 'Starts', p.plan.start)),
+    p.manual.length ? h('p', { class: 'small' }, badge('warn', '!', p.manual.length + ' left to you'), ' ', h('span', { class: 'muted', text: 'The script does not do everything. Read “Do these by hand” below first.' })) : null);
+}
+
 function approvalPanel(p) {
   const a = p.approval;
   const isCut = a.id === 'cutover';
   return h('section', { class: 'panel approval', 'aria-label': 'Waiting for your approval' },
-    h('div', { class: 'ap-head' }, badge('warn', '!', 'Waiting for you'), h('h2', { text: isCut ? 'Approve the cutover' : 'Approve starting the copies here' })),
+    h('p', { class: 'nowlabel', text: '! Do this now' }), h('div', { class: 'ap-head' }, badge('warn', '!', 'Waiting for you'), h('h2', { text: isCut ? 'Approve the cutover' : 'Approve starting the copies here' })),
+    isCut ? planList(p) : null,
     isCut
-      ? h('p', null, 'The script will ', h('strong', { text: 'stop the selected containers on the old server' }), ', dump the databases, do a final copy and start everything here. ', 'Nothing on the old server is deleted, and ', h('code', { text: 'rollback-old' }), ' puts it back. ', h('strong', { text: 'The downtime clock starts when the first old app stops.' }))
+      ? h('p', null, 'Nothing on the old server is deleted, and ', h('code', { text: 'rollback-old' }), ' puts it back. ', h('strong', { text: 'The downtime clock starts when the first old app stops.' }))
       : h('p', null, 'The copies start running here now. Until DNS moves they can talk to live outside services (mail, webhooks, payment APIs). Make sure that is what you want.'),
     h('div', { class: 'ap-act' },
       h('button', { class: 'btn primary', type: 'button', onclick: (e) => openApproval(p.approval, e.currentTarget) }, isCut ? 'Review and approve the cutover…' : 'Review and approve…'),
@@ -217,11 +302,11 @@ function openApproval(a) {
         await api('POST', '/api/approve', { run_id: a.run_id, id: a.id, word: inp.value.trim() });
         closeDialog(false); say('Approved. The script continues.');
         S.notice = 'Approved from this page. The script is continuing.';
-        await poll();
+        await poll(true);
       } catch (e) {
         if (e.expired) return;
         err.textContent = e.message; go.disabled = inp.value.trim() !== a.word;
-        if (e.status === 409) { await poll(); }
+        if (e.status === 409) { await poll(true); }
       }
     };
     go.addEventListener('click', submit);
@@ -265,7 +350,7 @@ function sidePanels(p) {
     old && old.reachable
       ? (old.containers.length ? h('ul', { class: 'rows plain' }, old.containers.map((c) => h('li', { class: 'orow' }, h('span', { class: 'mono', text: c.name }), c.state === 'running' ? badge('good', '●', 'Running') : badge('', '■', c.state)))) : h('p', { class: 'muted', text: 'No containers.' }))
       : h('p', { class: 'muted', text: (old && old.error) || 'Waiting for the first check.' })));
-  out.push(h('details', { class: 'panel logbox' }, h('summary', null, 'Log (last lines, secrets hidden)'), h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Script log', text: p.log.join('\n') || 'Nothing yet.' })));
+  out.push(h('details', { class: 'panel logbox', open: S.logOpen, ontoggle: (e) => { S.logOpen = e.target.open; } }, h('summary', null, 'Log (last lines, secrets hidden)'), h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Script log', text: p.log.join('\n') || 'Nothing yet.' })));
   return out;
 }
 
@@ -275,13 +360,13 @@ async function pairOpen() {
   S.busy.pair = true; render(false);
   try { S.offer = await api('POST', '/api/pair/start'); say('Pairing is open. A one-time code is shown.'); }
   catch (e) { if (!e.expired) showBanner('pair', 'warn', 'Could not open pairing: ' + e.message); }
-  S.busy.pair = false; await poll();
+  S.busy.pair = false; await poll(true);
 }
 async function pairClose() {
   S.busy.pair = true; render(false);
   try { await api('POST', '/api/pair/stop'); S.offer = null; clearBanner('pair'); say('Pairing is closed. The port is shut.'); }
   catch (e) { if (!e.expired) showBanner('pair', 'warn', 'Could not close pairing: ' + e.message); }
-  S.busy.pair = false; await poll();
+  S.busy.pair = false; await poll(true);
 }
 function minsLeft(iso) { const s = Math.max(0, Math.round((new Date(iso) - Date.now()) / 1000)); return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
 function pairPanel(p) {
@@ -298,8 +383,7 @@ function pairPanel(p) {
     const o = S.offer;
     body = o ? [
       h('p', { class: 'muted small', text: 'Open TCP port ' + o.port + ' on this server\'s firewall for the old server, and close it afterwards. The code works once and expires in ' + minsLeft(pr.expires) + '.' }),
-      h('p', { class: 'group-title', text: 'On the old server run' }),
-      h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd codebox', tabindex: '0', text: 'sudo hopover pair join --to ' + o.join_to }), copyBtn('sudo hopover pair join --to ' + o.join_to)),
+      cmdBlock('old', 'sudo ./hopover pair join --to ' + o.join_to),
       h('p', { class: 'group-title', text: 'and paste this one-time code' }),
       h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd codebox', tabindex: '0', 'aria-label': 'One-time pairing code', text: o.code }), copyBtn(o.code)),
       h('p', { class: 'muted small' }, 'This server\'s certificate fingerprint: ', h('span', { class: 'mono', text: pr.fingerprint }), '. The old server prints the same one when it connects.'),
@@ -323,28 +407,26 @@ function pairPanel(p) {
 
 function progressView() {
   const p = S.prog;
-  const nxt = nextCommand(p);
   const hero = h('section', { class: 'panel hero', 'aria-label': 'Migration progress' },
     h('div', { class: 'hero-top' },
       h('div', null, h('p', { class: 'big' }, String(p.done), h('small', { text: 'of ' + p.total + ' steps done' })),
         h('p', { class: 'hero-meta', text: p.running ? 'The script is running on this server.' : 'The script is not running.' })),
       h('div', { class: 'scanbox' }, overallStatus(p))),
     phaseBars(p));
-  const notes = [];
   if (p.verified || (!p.running && !p.approval)) S.notice = '';
-  if (S.notice) notes.push(h('p', { class: 'callout', role: 'status', text: S.notice }));
-  if (!p.running && nxt && !p.approval) notes.push(h('div', { class: 'callout' }, h('strong', { text: 'Next step' }), h('p', { class: 'muted small', text: 'Run this on this server, in a terminal:' }), h('pre', { class: 'cmd', tabindex: '0', text: nxt })));
-  if (p.steps.some((s) => s.status === 'failed') && !p.running) notes.push(h('div', { class: 'callout warn' }, h('strong', { text: 'A step failed.' }), h('p', { class: 'muted small', text: 'Nothing on the old server was deleted. Fix the cause, then run the same command again: finished steps are skipped and the failed one is retried. To put the old server back, use rollback-old in the terminal.' })));
-  if (p.verified) notes.push(h('div', { class: 'callout' }, h('strong', { text: 'Verification passed.' }), h('p', null, h('a', { href: '#finish', class: 'link', text: 'See what is left to do →' }))));
-  notes.push(h('p', { class: 'muted small pausenote', text: 'There is no pause button: a copy cannot be paused safely. Ctrl-C in the terminal stops the script at a safe point, and the same command resumes it.' }));
-  return h('div', { class: 'grid' },
-    h('div', { class: 'col' }, hero, p.approval ? approvalPanel(p) : null, h('div', { class: 'stack' }, notes), stepsPanel(p)),
-    h('div', { class: 'col side' }, sidePanels(p)));
+  const col = [
+    p.approval ? approvalPanel(p) : nowProgress(p),
+    S.notice ? h('p', { class: 'callout', role: 'status', text: S.notice }) : null,
+    hero, p.verified ? null : checksPanel(p), manualPanel(p), stepsPanel(p),
+    h('p', { class: 'muted small pausenote', text: 'There is no pause button: a copy cannot be paused safely. Ctrl-C in the terminal stops the script at a safe point, and the same command resumes it.' }),
+  ];
+  const cutStarted = p.steps.some((s) => s.phase === 'cutover' && s.status !== 'pending');
+  return h('div', { class: 'grid' }, h('div', { class: 'col' }, col), h('div', { class: 'col side' }, sidePanels(p), cutStarted && !p.running && !(p.plan && p.plan.warning) ? wrongPanel(p) : null));
 }
 
 // ---- review view ------------------------------------------------------------
 async function loadReview() {
-  try { S.rev = await api('GET', '/api/review'); S.dnsOn = !!S.rev.dns_on; renderNav(); if (S.view === 'review') render(false); }
+  try { S.rev = await api('GET', '/api/review'); S.dnsOn = !!S.rev.dns_on; renderNav(); if (S.prog && !S.dlg) render(false); }
   catch (e) { if (!e.expired) showBanner('rev', 'warn', 'Could not read the config review: ' + e.message); }
 }
 
@@ -396,7 +478,7 @@ function reviewView() {
       rv.can_build ? h('button', { class: 'btn small', type: 'button', disabled: !!S.busy.build, onclick: buildPlan }, S.busy.build ? 'Checking…' : (rv.has_plan ? 'Check again' : 'Check the config')) : null),
     h('p', { class: 'muted', text: 'Looks for the old server\'s addresses and domains in the copied compose files, env files and proxy hosts, and proposes changes. Nothing changes until you apply. Lines with secrets are never shown or changed here.' }));
   if (!rv.configured || !rv.has_plan) {
-    return h('div', { class: 'col' }, head, h('section', { class: 'panel state' },
+    return h('div', { class: 'col' }, nowReview(rv), head, h('section', { class: 'panel state' },
       h('h2', { text: rv.configured ? 'No plan yet' : 'Config review is not set up' }),
       h('p', { class: 'muted', text: rv.message || '' }),
       rv.can_build ? h('p', { class: 'muted', text: 'Press "Check the config" once the first copy has finished.' }) : h('p', { class: 'muted' }, 'Start this page with ', h('code', { text: '--report' }), ', ', h('code', { text: '--selection' }), ' and ', h('code', { text: '--new-ipv4' }), ', or run ', h('code', { text: 'hopover review plan' }), ' in the terminal.')));
@@ -406,7 +488,6 @@ function reviewView() {
   const groups = new Map();
   for (const c of auto) { const k = c.kind === 'file' ? c.file : 'Nginx Proxy Manager'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
   const body = [];
-  if (rv.apply_blocked) body.push(h('section', { class: 'panel callout warn', role: 'status' }, h('strong', { text: 'Look now, apply after the cutover' }), h('p', { class: 'muted small', text: rv.apply_blocked })));
   if (rv.notes.length) body.push(h('section', { class: 'panel' }, h('ul', { class: 'notes' }, rv.notes.map((n) => h('li', { class: 'note' }, h('span', { class: 'what', text: n }))))));
   if (!rv.changes.length) body.push(h('section', { class: 'panel state' }, h('h2', { text: 'Nothing to change' }), h('p', { class: 'muted', text: 'No old addresses or domains were found in the reviewed config.' })));
   if (auto.length) body.push(h('section', { class: 'panel', 'aria-label': 'Proposed changes' },
@@ -420,7 +501,7 @@ function reviewView() {
   if (manual.length) body.push(h('section', { class: 'panel', 'aria-label': 'Manual changes' }, h('header', null, h('h2', null, 'Do these by hand ', h('span', { class: 'count', text: String(manual.length) }))),
     h('p', { class: 'muted small', text: 'Hopover will not apply these.' }), h('ul', { class: 'chgs' }, manual.map(changeCard))));
   const side = [dnsPanel(rv)];
-  return h('div', { class: 'grid' }, h('div', { class: 'col' }, head, body), h('div', { class: 'col side' }, side));
+  return h('div', { class: 'grid' }, h('div', { class: 'col' }, nowReview(rv), head, body), h('div', { class: 'col side' }, side));
 }
 
 function dnsPanel(rv) {
@@ -497,49 +578,58 @@ function confirmUndo() {
 
 // ---- finish view ------------------------------------------------------------
 function copyBtn(text) {
-  return h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; say('Copied'); } catch (_) { e.target.textContent = 'Select the text and copy it'; } } }, 'Copy');
+  return h('button', { class: 'btn small', type: 'button', onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(text); S.copied = text; b.textContent = '✓ Copied'; say('Copied'); setTimeout(() => { if (S.copied === text) S.copied = ''; }, 6000); } catch (_) { b.textContent = 'Select the text and copy it'; } } }, S.copied === text ? '✓ Copied' : 'Copy');
+}
+function wrongPanel(p) {
+  return h('section', { class: 'panel', 'aria-label': 'If something is wrong' }, h('header', null, h('h2', { text: 'If something is wrong' })),
+    h('div', { class: 'stack8' }, h('p', { class: 'muted small', text: 'Rolling back stops the copies here and starts the old server\'s apps again. Nothing is deleted. It is done in the terminal, on purpose.' }),
+      cmdBlock('new', scriptCmd(p, 'rollback-old'))));
 }
 function finishView() {
   const p = S.prog;
   if (!p.verified) {
-    return h('section', { class: 'panel state' }, h('h2', { text: 'Not finished yet' }),
-      h('p', { class: 'muted', text: p.steps.some((s) => s.status === 'failed') ? 'The last run stopped with a failed step, so there is nothing to verify yet. Fix it and run the same command again.' : 'This page fills in after the cutover has run and verification has passed.' }),
-      h('p', null, h('a', { href: '#progress', class: 'link', text: '← Back to progress' })));
+    const vf = p.steps.some((s) => s.phase === 'verify' && s.status === 'failed');
+    return h('div', { class: 'col' }, h('section', { class: 'panel state' }, h('h2', { text: vf ? 'Not verified' : 'Not finished yet' }),
+      h('p', { class: 'muted', text: vf ? 'The verification found a problem or had nothing to verify. See what to do on the Migrate page.' : p.steps.some((s) => s.status === 'failed') ? 'The last run stopped with a failed step, so there is nothing to verify yet. Fix it and run the same command again.' : 'This page fills in after the cutover has run and verification has passed.' }),
+      h('p', null, h('a', { href: '#progress', class: 'link', text: '← Back to Migrate' }))), vf ? checksPanel(p) : null);
   }
-  const script = p.script && (p.script.startsWith('/') || p.script.startsWith('./')) ? p.script : './' + (p.script || 'migrate.sh');
-  const rv = S.rev;
+  const rv = S.rev, n = reviewLeft(), skipped = p.checks.filter((c) => c.result === 'skip').length;
   const dt = p.downtime
     ? h('div', null, h('p', { class: 'big' }, fmtDur(p.downtime.ms), h('small', { text: 'downtime' })),
-        h('p', { class: 'muted small', text: 'Measured on this server\'s clock: from just before the first old app was stopped until verification passed (containers running, databases answering, SQLite intact). It is not a measure of how long your users noticed, and DNS caches can add to it.' }))
+        h('p', { class: 'muted small', text: 'Measured on this server\'s clock: from just before the first old app was stopped until verification passed. It is not a measure of how long your users noticed, and DNS caches can add to it.' }))
     : h('div', null, h('p', { class: 'big' }, '—', h('small', { text: 'downtime' })), h('p', { class: 'muted small', text: 'No figure for this run: the script did not record both ends of it.' }));
+  const now = p.jobs_enabled
+    ? nowBox({ title: 'Run your backups once and check the result', text: 'The scheduled jobs are enabled here. A backup that has never run on this server is not a backup yet.', next: 'remove the temporary SSH access (last point of the list).' })
+    : n ? nowBox({ title: 'Review the copied config first', text: n + ' place' + (n > 1 ? 's' : '') + ' still mention the old server.', link: ['#review', 'Open Review'], next: 'test the copies.' })
+    : nowBox({ title: 'Test the copies', text: 'Open your apps on this server\'s address and check that they work and show your data. DNS still points at the old server, whose apps are stopped.', next: 'switch DNS, then enable the jobs. The list below has both.' });
   const left = [
-    ['Test the copies.', 'They started with DNS still pointing at the old server.'],
-    ['Switch DNS.', 'Set the A and AAAA records to this server\'s new addresses (see the Review step for the list).'],
-    ['Enable the saved jobs.', 'After testing: run the enable-jobs command below, then run your backups once and check the result.'],
-    ['Remove the temporary SSH access.', 'Delete the key from the old server\'s ~/.ssh/authorized_keys, then delete it here.'],
+    ['Test the copies.', 'DNS still points at the old server.', null],
+    ['Switch DNS.', 'Set the A and AAAA records to this server\'s new addresses. The Review page lists them.', null],
+    ['Enable the saved jobs.', p.jobs_enabled ? 'Done on this server.' : 'Only after testing and DNS, so that no job runs twice.', p.jobs_enabled ? null : scriptCmd(p, 'enable-jobs')],
+    ['Run your backups once', 'and check the result.', null],
+    ['Remove the temporary SSH access.', 'Delete the key from ~/.ssh/authorized_keys on the old server, then delete it here.', null],
   ];
   return h('div', { class: 'grid' },
-    h('div', { class: 'col' },
-      h('section', { class: 'panel hero', 'aria-label': 'Result' }, h('div', { class: 'hero-top' }, h('div', null, h('p', { class: 'hero-meta', text: 'Migration' }), h('h2', { class: 'bigword', text: 'Verified' })), badge('good', '✓', 'Verification passed')), dt),
-      h('section', { class: 'panel', 'aria-label': 'What is left for you' }, h('header', null, h('h2', { text: 'What is left for you' })),
-        h('ol', { class: 'todo' }, left.map(([a, b]) => h('li', null, h('strong', { text: a }), ' ', h('span', { class: 'muted', text: b })))),
-        h('p', { class: 'group-title', text: 'Enable the jobs (after testing)' }), h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd', tabindex: '0', text: 'sudo ' + script + ' enable-jobs' }), copyBtn('sudo ' + script + ' enable-jobs')))),
-    h('div', { class: 'col side' },
+    h('div', { class: 'col' }, now,
+      h('section', { class: 'panel hero', 'aria-label': 'Result' }, h('div', { class: 'hero-top' }, h('div', null, h('p', { class: 'hero-meta', text: 'Migration' }), h('h2', { class: 'bigword', text: 'Verified' })),
+        h('div', { class: 'scanbox' }, badge('good', '✓', 'Verification passed'), skipped ? badge('warn', '?', skipped + ' not checked') : null)), dt),
+      manualPanel(p),
+      h('section', { class: 'panel', 'aria-label': 'What is left for you' }, h('header', null, h('h2', { text: 'What is left for you, in order' })),
+        h('ol', { class: 'todo' }, left.map(([a, b, c]) => h('li', null, h('strong', { text: a }), ' ', h('span', { class: 'muted', text: b }), c ? cmdBlock('new', c) : null))))),
+    h('div', { class: 'col side' }, checksPanel(p),
       h('section', { class: 'panel', 'aria-label': 'Config review status' }, h('header', null, h('h2', { text: 'Config review' })),
-        rv && rv.has_plan ? h('p', null, rv.applied_count + ' change' + (rv.applied_count === 1 ? '' : 's') + ' applied, ' + rv.changes.filter((c) => c.applicable && !c.applied).length + ' still to review, ' + rv.changes.filter((c) => !c.applicable).length + ' to do by hand.')
+        rv && rv.has_plan ? h('p', null, rv.applied_count + ' change' + (rv.applied_count === 1 ? '' : 's') + ' applied, ' + n + ' still to review, ' + rv.changes.filter((c) => !c.applicable).length + ' to do by hand.')
           : h('p', { class: 'muted', text: 'No config review was made.' }), h('a', { href: '#review', class: 'link', text: 'Open the review →' })),
-      h('section', { class: 'panel', 'aria-label': 'If something is wrong' }, h('header', null, h('h2', { text: 'If something is wrong' })),
-        h('p', { class: 'muted small', text: 'Rolling back stops the copies here and starts the old server\'s apps again. It is done in the terminal, on purpose.' }),
-        h('div', { class: 'cmdrow' }, h('pre', { class: 'cmd', tabindex: '0', text: 'sudo ' + script + ' rollback-old' }), copyBtn('sudo ' + script + ' rollback-old')))));
+      wrongPanel(p)));
 }
 
 // ---- polling ----------------------------------------------------------------
-async function poll() {
+async function poll(force) {
   try {
     const p = await api('GET', '/api/progress');
     S.prog = p;
     $('#hostchip').hidden = !p.host;
-    $('#hostchip').replaceChildren(h('span', { text: 'New server' }), h('b', { class: 'mono', text: p.host || '' }));
+    $('#hostchip').replaceChildren(srvTag('new'), h('b', { class: 'mono', text: p.host || '' }));
     // a question that went away or changed closes the approval dialog
     const key = p.approval ? p.approval.run_id + p.approval.id : '';
     if (S.dlg && S.dlg.key && S.dlg.key !== key) { closeDialog(false); showBanner('apchg', 'info', 'That question was answered or has changed. Nothing was approved from this dialog.'); }
@@ -548,7 +638,10 @@ async function poll() {
     S.lastApproval = key;
     clearBanner('poll');
     renderNav();
-    if (S.view !== 'review' && !String(window.getSelection() || '')) { const fo = document.activeElement; if (!(fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea'))) render(false); }
+    // Redraw only when something changed, so that nothing moves under the mouse for no reason.
+    const seen = JSON.stringify({ ...p, now: '', old: { ...p.old, checked_at: '' } });
+    const same = !force && seen === S.seen && !(p.pair && p.pair.state === 'waiting'); S.seen = seen;
+    if (!same && S.view !== 'review' && !String(window.getSelection() || '')) { const fo = document.activeElement; if (!(fo && fo.closest && fo.closest('#app') && fo.matches('input,textarea'))) render(false); }
   } catch (e) { if (!e.expired) showBanner('poll', 'warn', 'Cannot reach Hopover on this server right now. Retrying.'); }
 }
 

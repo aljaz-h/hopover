@@ -54,6 +54,7 @@ init_state() {
   chmod 700 "$STATE" "$STATE/dumps" "$STATE/jobs-bak" "$STATE/jobs-pending" "$STATE/logs"
   : >>"$LOG"; chmod 600 "$LOG" 2>/dev/null || true
   steps_manifest >"$STATE/steps.tsv"
+  plan_manifest >"$STATE/plan.tsv"
   printf '{"old_sudo":%s,"log":"%s","script":"%s"}\n' "$OLD_SUDO" "$LOG" "$(printf '%s' "$0" | tr -cd 'A-Za-z0-9_./-')" >"$STATE/pairing.json"
 }
 
@@ -85,6 +86,18 @@ run_step() {
   date -u +%FT%TZ >"$STATE/done/$id"
   event done "$id"
   log "done   $id"
+}
+
+# check ok|bad|skip|note TEXT: one result of the verification, in the log and in checks.tsv for the
+# page. "bad" makes the verification fail (step_verify's own variable); "skip" says what was not checked.
+check() {
+  printf '%s\t%s\n' "$1" "$2" >>"$STATE/checks.tsv"
+  case "$1" in
+    ok) log "ok     $2";;
+    bad) warn "$2"; bad=1;;
+    skip) warn "not checked: $2";;
+    *) warn "$2";;
+  esac
 }
 
 # confirm TEXT [ID]: asks in the terminal. For the questions that name an ID (cutover, start) the

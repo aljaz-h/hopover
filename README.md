@@ -51,11 +51,13 @@ go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o hopover ./cmd/hopov
 
 # on the OLD server
 sudo ./hopover scan --out report.json
-./hopover select --report report.json --out hopover-selection.json
+sudo ./hopover select --report report.json --out hopover-selection.json
 ```
 
-`select` prints a one-time link. From your own computer, open an SSH tunnel and
-then the link in your browser:
+(Without sudo the page works too, but "Scan again" is off: a scan without root cannot see Docker.)
+
+`select` prints a one-time link and the complete tunnel command for this server. Run that
+command on your own computer, leave it open, then open the link in your browser:
 
 ```bash
 ssh -L 8484:127.0.0.1:8484 user@old-server
@@ -82,6 +84,7 @@ These hold in every command and are covered by tests.
 - **No secrets in reports, logs or scripts.** Environment values are recorded by name only, known secret patterns fail the scan, high-entropy values are redacted.
 - **Config changes only after you approve a before/after diff**, and never on lines that hold secrets.
 - **Test copies never run scheduled jobs.** Jobs are saved on the new server and installed only by `enable-jobs`.
+- **"Verified" means something was verified.** If projects are selected but none of their apps was started, verification fails. Checks that could not be made are listed as not checked.
 - **Every step is resumable.** A failed run says which step failed; run the same command again.
 
 ## The selection page
@@ -248,16 +251,20 @@ sudo ./hopover watch --report hopover-report.json --selection hopover-selection.
 It prints a one-time link (press Enter for a new one). The page runs only on the new
 server, behind the same session, CSRF, CSP and Host/Origin checks as the selection page.
 
-- **Review** (screen 3): before/after cards for every old address or domain found in the copied
+Every page starts with one box, **Do this now**: what to do, the command, and whether it runs on
+the OLD or the NEW server.
+
+- **Migrate** (step 2): what will be stopped and started, shown before you approve; the work Hopover
+  leaves to you; each step, rsync progress, a redacted log tail, the old server's containers.
+  When the script asks for the cutover or start answer, the page offers a second confirmation
+  (type the word). The approval is tied to this run and this question, works once, and the
+  terminal answer keeps working. Rollback and enable-jobs are terminal-only.
+- **Review** (step 3): before/after cards for every old address or domain found in the copied
   config. Nothing changes until you confirm. "Edit first" changes only the replacement text,
   refuses lines with secrets and YAML that would stop parsing. Undo restores the backups.
   Changes can be applied only after the cutover's final copy, which would overwrite them.
   The DNS check is off until you switch it on and looks up only the names in the plan.
-- **Migrate** (screen 4): each step, rsync progress, a redacted log tail, the old server's containers.
-  When the script asks for the cutover or start answer, the page offers a second confirmation
-  (type the word). The approval is tied to this run and this question, works once, and the
-  terminal answer keeps working. Rollback and enable-jobs are terminal-only.
-- **Finish** (screen 5): downtime measured on the new server's clock from just before the first old
+- **Finish** (step 4): what was verified and what could not be checked; downtime measured on the new server's clock from just before the first old
   app is stopped until verification passes (no figure if it fails), what is left for you, and the
   rollback command.
 
@@ -299,6 +306,7 @@ go test -race ./...                         # all tests
 go test ./internal/scan -update             # refresh golden files after an intended change
 go build -o shots ./tools/shots             # the selection page with a scripted scan
 node tools/shots/shots.js ./shots docs/screenshots   # screenshots of every state
+node tools/shots/watch.js ./hopover docs/screenshots # the migration page: checks and screenshots of every state
 ```
 
 The logo and banner are in [`docs/brand/`](docs/brand/). Fonts are Poppins and

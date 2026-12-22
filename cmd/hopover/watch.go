@@ -100,9 +100,10 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 		t := srv.Auth().NewLink()
 		fmt.Fprintf(stdout, "\n  Open this link in your browser (works once, expires in 10 minutes):\n\n    http://%s/?t=%s\n\n", ln.Addr(), t)
 	}
-	fmt.Fprintf(stdout, "Hopover page for the new server, listening on localhost only (%s).\n", ln.Addr())
-	fmt.Fprintf(stdout, "From your own computer, open a tunnel first:\n  ssh -L %s:127.0.0.1:%s <user>@<this-server>\nthen open the link below in your computer's browser.\n", port, port)
+	fmt.Fprintf(stdout, "Hopover migration page (NEW server), listening on localhost only (%s).\n", ln.Addr())
+	web.PrintTunnel(stdout, port, *new4)
 	link()
+	web.PrintTunnelTrouble(stdout, port)
 	fmt.Fprintf(stdout, "Lost the link, or the page says the session ended? Press Enter here for a new one (or run: kill -USR1 %d).\n", os.Getpid())
 	if *pairOn {
 		fmt.Fprintf(stdout, "Pairing is available on the page. Nothing listens on %s until you open it there; it closes again when you press Close or the code is used up.\n", *pairAddr)

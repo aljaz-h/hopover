@@ -52,11 +52,12 @@ func selectCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hopover:", err)
 		return 1
 	}
-	opts := ui.Options{ReportPath: *rep, Out: *out}
+	opts := ui.Options{ReportPath: *rep, Out: *out, Sudo: os.Geteuid() == 0 && os.Getenv("SUDO_USER") != ""}
 	if !*noScan && !canRescan(os.Geteuid()) {
 		// A scan without root cannot read Docker: it would find no running containers and replace
 		// the good report with that. Found in the rehearsal on two real VMs.
 		*noScan = true
+		opts.ScanOff = "Off because Hopover was started without root here, and a scan without root cannot see Docker. To scan again: stop it with Ctrl-C and start the same command with sudo."
 		fmt.Fprintln(stderr, "hopover: \"Scan again\" is off because this is not running as root (a scan without root cannot see Docker). Run `sudo hopover scan` again, or start this with sudo.")
 	}
 	if !*noScan {
@@ -75,9 +76,10 @@ func selectCmd(args []string, stdout, stderr io.Writer) int {
 		t := srv.Auth().NewLink()
 		fmt.Fprintf(stdout, "\n  Open this link in your browser (works once, expires in 10 minutes):\n\n    http://%s/?t=%s\n\n", ln.Addr(), t)
 	}
-	fmt.Fprintf(stdout, "Hopover selection page, listening on localhost only (%s).\n", ln.Addr())
-	fmt.Fprintf(stdout, "From your own computer, open a tunnel first:\n  ssh -L %s:127.0.0.1:%s <user>@<this-server>\nthen open the link below in your computer's browser.\n", port, port)
+	fmt.Fprintf(stdout, "Hopover selection page (OLD server), listening on localhost only (%s).\n", ln.Addr())
+	web.PrintTunnel(stdout, port, "")
 	link()
+	web.PrintTunnelTrouble(stdout, port)
 	fmt.Fprintf(stdout, "Lost the link, or the page says the session ended? Press Enter here for a new one (or run: kill -USR1 %d).\n", os.Getpid())
 	fmt.Fprintf(stdout, "The selection will be saved to %s. Press Ctrl-C to stop.\n", *out)
 

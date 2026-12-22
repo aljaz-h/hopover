@@ -144,7 +144,7 @@ step "Diagnostics (saved next to the screenshots)"
   echo "== docker ps -a"; docker ps -a 2>&1
   echo "== dumps"; ls -la /var/lib/hopover/dumps 2>&1; } > "$E2E/diagnostics.txt" 2>&1
 cp -f "$E2E/diagnostics.txt" "$OUT/diagnostics.txt" 2>/dev/null
-echo "      hopover binary: $(sha256sum ./hopover | cut -c1-16)... (expected 4161892c052c5654 for the latest build)"
+echo "      hopover binary: $(sha256sum ./hopover | cut -c1-16)..."
 
 step "Summary"
 pkill -f '[h]opover watch' 2>/dev/null

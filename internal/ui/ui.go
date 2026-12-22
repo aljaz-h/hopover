@@ -37,6 +37,10 @@ type Options struct {
 	Auth       *web.Auth
 	// Scan is called by "Scan again". Nil disables it.
 	Scan ScanFunc
+	// ScanOff says why Scan is nil, when it is not because of --no-scan.
+	ScanOff string
+	// Sudo puts sudo in front of the next command: the files are root's when this runs under sudo.
+	Sudo bool
 	// Hostname returns this machine's name; "Scan again" is only offered when
 	// it equals the report's host name. Defaults to os.Hostname.
 	Hostname func() string
@@ -155,6 +159,8 @@ func (s *Server) Saved() bool {
 func (s *Server) scanDisabled() string {
 	r := s.idx.R
 	switch {
+	case s.o.Scan == nil && s.o.ScanOff != "":
+		return s.o.ScanOff
 	case s.o.Scan == nil:
 		return "Scanning from this page is turned off (started with --no-scan)."
 	case !r.Scan.Live || r.Scan.Root != "/":
@@ -461,6 +467,9 @@ func (s *Server) runScan() {
 		}
 	}
 	if err == nil {
+		err = lostContainers(s.idx.R, rep)
+	}
+	if err == nil {
 		err = report.WriteAtomic(s.o.ReportPath, rep)
 		if err != nil {
 			err = fmt.Errorf("could not write the new report: %w", err)
@@ -481,6 +490,37 @@ func (s *Server) runScan() {
 		}
 	}
 	s.idx, s.selected, s.scanState = nx, sel, "idle"
+}
+
+func runningContainers(r *report.Report) int {
+	n := 0
+	for _, p := range r.ComposeProjects {
+		for _, sv := range p.Services {
+			for _, c := range sv.Containers {
+				if c.State == "running" {
+					n++
+				}
+			}
+		}
+	}
+	for _, u := range r.UnmanagedContainers {
+		if u.State == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+// lostContainers refuses a scan that no longer sees Docker, or sees nothing running where the
+// report has running apps: a migration made from it would start nothing.
+func lostContainers(old, nw *report.Report) error {
+	if old.Host.Docker.Available && !nw.Host.Docker.Available {
+		return errors.New("the new scan could not reach Docker, so it would lose every container. Check that Docker is running, then scan again")
+	}
+	if n := runningContainers(old); n > 0 && runningContainers(nw) == 0 {
+		return fmt.Errorf("the new scan found no running container; the previous report has %d. Start your apps and scan again. If they are meant to be stopped, run `sudo hopover scan` in the terminal instead", n)
+	}
+	return nil
 }
 
 func keys(m map[string]bool) []string {
@@ -526,7 +566,11 @@ func (s *Server) nextCommand() (string, []string) {
 	if strings.HasPrefix(fp, "REPLACE") {
 		ph = append(ph, fp)
 	}
-	cmd := strings.Join([]string{"./hopover generate",
+	run := "./hopover generate"
+	if s.o.Sudo {
+		run = "sudo " + run
+	}
+	cmd := strings.Join([]string{run,
 		"--report " + shq(s.o.ReportPath),
 		"--selection " + shq(s.o.Out),
 		"--old-host " + shq(oldHost),

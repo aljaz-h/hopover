@@ -102,12 +102,18 @@ func TestInjectionIsQuotedOrRefused(t *testing.T) {
 	r.ComposeProjects[0].Name = "a';touch /tmp/pwn;'"
 	r.ComposeProjects[1].WorkingDir = "/srv/x'$(touch /tmp/pwn2)'`id`"
 	r.ComposeProjects[1].Files[0].Path = r.ComposeProjects[1].WorkingDir + "/compose.yaml"
-	r.Volumes[1].Name = "v;reboot"
+	r.Volumes[1].Name = "v;reboot\nPLAN\nreboot;"
 	res := mk(t, r, []string{"project:app1", "project:stopped", "volume:app1_pgdata"})
 	bashSyntax(t, res.Script)
 	s := string(res.Script)
+	inPlan := false // the quoted heredoc that lists the manual work: bash expands nothing in it
 	for _, l := range strings.Split(s, "\n") {
-		if strings.HasPrefix(l, "  log 'MANUAL:") {
+		if l == "  cat <<'PLAN'" {
+			inPlan = true
+		} else if l == "PLAN" {
+			inPlan = false
+		}
+		if strings.HasPrefix(l, "  log 'MANUAL:") || (inPlan && strings.HasPrefix(l, "manual\t")) {
 			continue // quoted, inert text
 		}
 		if strings.Contains(l, "a';touch") || strings.Contains(l, ";reboot") {

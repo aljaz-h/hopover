@@ -76,6 +76,9 @@ func generateCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "Wrote %s (%d bytes). It has not been run, and nothing was contacted.\n\n", *out, len(res.Script))
+	for _, m := range res.Warnings {
+		fmt.Fprintf(stdout, "WARNING: %s\n\n", m)
+	}
 	for _, n := range res.Notes {
 		fmt.Fprintln(stdout, "note:  ", n)
 	}

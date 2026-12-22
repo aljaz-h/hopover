@@ -139,3 +139,10 @@ different host names on the two machines.
 `rehearsal/e2e/run-on-windows.ps1` drives selection, progress, pairing, cutover (both approvals typed in the page) and review with a headless Chromium on NEW, then runs the same data checks as the manual rehearsal. Final run: **46 browser checks PASS, 0 FAIL; check-new 26 PASS, 0 FAIL.**
 
 Bugs this found: "Scan again" as a normal user replaced a good report with one that had no running containers (now off without root); earlier runs also exposed harness mistakes (review is only applicable after the cutover's final copy, `watch` needs the state folder, stale binaries).
+
+## After the page rework ("Do this now", what was verified, manual work)
+
+Sandbox lab only (two containers with systemd, Docker and ssh; not run again on real VMs): selection, generate,
+prepare, copy, pairing, cutover approved in the page, review, with the browser driver. **0 FAIL; check-new 26 PASS.**
+`tools/shots/watch.js` checks the states a good run never shows: a failed step, a script made from a scan without
+running containers (must never say "Verified"), checks that could not be made, and a phone-sized screen.

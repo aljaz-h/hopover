@@ -39,9 +39,10 @@ type Options struct {
 
 // Result is the generated script and what a human still has to do.
 type Result struct {
-	Script []byte
-	Manual []string // things the script will not do
-	Notes  []string
+	Script   []byte
+	Manual   []string // things the script will not do
+	Notes    []string
+	Warnings []string // reasons this script would not do what the person expects
 }
 
 var (
@@ -379,16 +380,23 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	}
 	p("")
 
+	nothing := g.nothingToStart()
+	g.finishManual() // before the checklist and the plan are written, so that they list everything
+
 	// ---- verify ----
 	p("step_verify() {")
 	p("  local bad=0 c st want got")
+	p("  : >\"$STATE/checks.tsv\"")
+	if nothing != "" {
+		p("  check bad %s", q(nothing))
+	}
 	for _, pr := range g.projs {
 		for _, s := range pr.p.StartOrder {
 			if !pr.running[s] {
 				continue
 			}
 			p("  c=$(%s ps -q %s | head -n1); st=$([ -n \"$c\" ] && docker inspect -f '{{.State.Status}}' \"$c\" || echo missing)", pr.fn(), q(s))
-			p("  [ \"$st\" = running ] && log %s || { warn %s; bad=1; }", q("ok     "+pr.p.Name+"/"+s+" is running"), q(pr.p.Name+"/"+s+" is NOT running"))
+			p("  if [ \"$st\" = running ]; then check ok %s; else check bad %s; fi", q(pr.p.Name+"/"+s+" is running"), q(pr.p.Name+"/"+s+" is NOT running"))
 		}
 	}
 	for i, pg := range pgs {
@@ -397,16 +405,18 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 		p("  if docker exec \"$c\" sh -c 'psql -tAq -U \"${POSTGRES_USER:-postgres}\" -d postgres -c \"select 1\"' >/dev/null 2>&1; then")
 		p("    want=$(grep -c '^CREATE DATABASE ' \"$STATE/dumps/pg%d.sql\" || true)", i+1)
 		p("    got=$(docker exec \"$c\" sh -c 'psql -tAq -U \"${POSTGRES_USER:-postgres}\" -d postgres -c \"select count(*) from pg_database where not datistemplate and datname <> '\\''postgres'\\''\"' | tr -d '[:space:]')")
-		p("    if [ \"$want\" = \"$got\" ]; then log \"ok     PostgreSQL %d has $got database(s), as in the dump\"; else warn \"PostgreSQL %d: dump has $want database(s), new server has $got\"; bad=1; fi", i+1, i+1)
-		p("  else warn 'PostgreSQL %d does not answer'; bad=1; fi", i+1)
+		p("    if [ \"$want\" = \"$got\" ]; then check ok \"PostgreSQL %d has $got database(s), as in the dump\"; else check bad \"PostgreSQL %d: dump has $want database(s), new server has $got\"; fi", i+1, i+1)
+		p("  else check bad 'PostgreSQL %d does not answer'; fi", i+1)
 	}
 	for _, s := range g.sqliteFiles() {
 		if !strings.HasSuffix(s, "-wal") && !strings.HasSuffix(s, "-shm") && !strings.HasSuffix(s, "-journal") {
-			p("  if command -v sqlite3 >/dev/null 2>&1 && [ -f %s ]; then [ \"$(sqlite3 -readonly %s 'PRAGMA integrity_check;' 2>/dev/null)\" = ok ] && log %s || { warn %s; bad=1; }; fi", q(s), q(s), q("ok     SQLite integrity "+s), q("SQLite integrity check failed: "+s))
+			p("  if [ ! -f %s ]; then check skip %s", q(s), q("SQLite "+s+": the file is not on this server (it was gone on the old one at the final copy)"))
+			p("  elif ! command -v sqlite3 >/dev/null 2>&1; then check skip %s", q("SQLite "+s+": the sqlite3 program is not installed here"))
+			p("  elif [ \"$(sqlite3 -readonly %s 'PRAGMA integrity_check;' 2>/dev/null)\" = ok ]; then check ok %s; else check bad %s; fi", q(s), q("SQLite integrity "+s), q("SQLite integrity check failed: "+s))
 		}
 	}
-	p("  if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE '(^|:)81$' && ! ss -H -ltn | awk '{print $4}' | grep -E '(^|:)81$' | grep -qE '^(127\\.0\\.0\\.1|\\[::1\\]):'; then warn 'port 81 (a web admin UI) listens on all interfaces; bind it to localhost (milestone 4 handles config changes with your approval)'; fi")
-	p("  [ \"$bad\" = 0 ] || die 'verification found problems (see warnings above)'")
+	p("  if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE '(^|:)81$' && ! ss -H -ltn | awk '{print $4}' | grep -E '(^|:)81$' | grep -qE '^(127\\.0\\.0\\.1|\\[::1\\]):'; then check note 'port 81 (a web admin UI) listens on all interfaces; bind it to localhost'; fi")
+	p("  [ \"$bad\" = 0 ] || die 'verification did not pass (see the checks above)'")
 	p("  log 'verification passed'")
 	p("  downtime_end")
 	p("}")
@@ -427,6 +437,9 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	p("}")
 	p("phase_cutover() {")
 	p("  setup_ssh; pin_host_key")
+	if nothing != "" {
+		p("  warn %s", q(nothing))
+	}
 	p("  confirm \"CUTOVER: this stops the selected containers and disables the selected jobs on $OLD_HOST. Nothing is deleted there; rollback-old undoes it.\" cutover")
 	rs("cutover", "cut-disable-jobs", "disable selected jobs on the old server", "step_cut_disable_jobs")
 	rs("cutover", "cut-stop-apps", "stop selected app containers on the old server", "step_cut_stop_apps")
@@ -483,7 +496,7 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 		p("  %s", j.restoreCmd(i))
 	}
 	p("  # Forget the cutover and start steps so a second cutover dumps, copies and restores afresh.")
-	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\" \"$STATE/downtime-start\" \"$STATE/downtime-end\"")
+	p("  rm -f \"$STATE/done/cut-\"* \"$STATE/done/start-\"* \"$STATE/stopped-containers\" \"$STATE/manual-disable\" \"$STATE/downtime-start\" \"$STATE/downtime-end\" \"$STATE/checks.tsv\"")
 	p("  # The event log only grows: say that these steps are undone, so the page does not show them as done.")
 	p("  while IFS=$'\\t' read -r sid sph _; do case \"$sph\" in cutover|start|verify) event reset \"$sid\";; esac; done <\"$STATE/steps.tsv\"")
 	p("  log 'old server restored and the copies here are stopped. Nothing points at this server yet.'")
@@ -500,6 +513,33 @@ func (g *gen) render(res selection.Result) (*Result, error) {
 	for _, m := range g.manual {
 		p("  log %s", q("MANUAL: "+m))
 	}
+	p("}")
+	p("")
+
+	// What this script is going to do, for the page: shown before the person approves the cutover.
+	p("plan_manifest() {")
+	p("  cat <<'PLAN'")
+	line := func(kind, text string) { p("%s\t%s", kind, oneLine(text)) }
+	for _, c := range append(g.stopList(false), g.stopList(true)...) {
+		line("stop", c)
+	}
+	for _, pg := range pgs {
+		line("dump", pg.Container)
+	}
+	for _, pr := range g.projs {
+		for _, s := range pr.p.StartOrder {
+			if pr.running[s] {
+				line("start", pr.p.Name+"/"+s)
+			}
+		}
+	}
+	if nothing != "" {
+		line("warning", nothing)
+	}
+	for _, m := range g.manual {
+		line("manual", m)
+	}
+	p("PLAN")
 	p("}")
 	p("")
 
@@ -550,8 +590,11 @@ main "$@"`)
 
 	out := w.String()
 	out = strings.ReplaceAll(out, scriptToken, "migrate.sh")
-	g.finishManual()
-	return &Result{Script: []byte(out), Manual: g.manual, Notes: g.notes}, nil
+	r := &Result{Script: []byte(out), Manual: g.manual, Notes: g.notes}
+	if nothing != "" {
+		r.Warnings = append(r.Warnings, nothing)
+	}
+	return r, nil
 }
 
 // scriptToken marks the places where the script's own file name goes. It cannot occur in a value
@@ -574,6 +617,37 @@ func b2i(b bool) int {
 }
 
 // safeComment strips anything that could end a comment line or hide text.
+// oneLine keeps s on one line of a quoted heredoc; the page redacts and escapes it again.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// nothingToStart explains why this script would start no app at all although projects are
+// selected. A report made without access to Docker looks exactly like that, and every later
+// check would pass because there is nothing to check (found in the rehearsal on real VMs).
+func (g *gen) nothingToStart() string {
+	n := 0
+	for _, p := range g.r.ComposeProjects {
+		if g.sel[p.ID] {
+			n++
+		}
+	}
+	for _, pr := range g.projs {
+		if len(pr.running) > 0 {
+			n = 0
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("no app will be started on the new server: none of the %d selected project(s) has a running container that Hopover can start here, according to the scan of %s. If your apps are running, that scan is wrong: run sudo hopover scan on the old server again, save the selection and generate a new script.", n, g.r.GeneratedAt)
+}
+
 func safeComment(s string) string {
 	var b strings.Builder
 	for _, r := range s {

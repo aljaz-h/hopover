@@ -156,7 +156,7 @@ func TestOldServerPairing(t *testing.T) {
 	}
 	// Not paired yet.
 	_, s5 := state(t)
-	if o := s5.Progress().Old; o.Reachable || !strings.Contains(o.Error, "not paired") {
+	if o := s5.Progress().Old; o.Reachable || !strings.Contains(o.Error, "Not connected yet") {
 		t.Errorf("unpaired: %+v", o)
 	}
 }
@@ -208,5 +208,31 @@ func TestNoTransferWhileWaitingForAnApproval(t *testing.T) {
 	os.WriteFile(filepath.Join(d, "events.log"), []byte("2026-01-01T10:00:00Z\tstart\tcopy-first\tx\n2026-01-01T10:00:09Z\tdone\tcopy-first\n"), 0o600)
 	if p := s.Progress(); !p.Running || p.Transfer != nil {
 		t.Errorf("running %v, transfer %+v", p.Running, p.Transfer)
+	}
+}
+
+func TestPlanManualWorkAndChecksReachThePage(t *testing.T) {
+	d, s := state(t)
+	w := func(n, b string) { os.WriteFile(filepath.Join(d, n), []byte(b), 0o600) }
+	if p := s.Progress(); p.Plan != nil || len(p.Manual) != 0 || p.JobsEnabled {
+		t.Errorf("an older script has no plan: %+v", p.Plan)
+	}
+	w("plan.tsv", "stop\tapp-web-1\ndump\tapp-db-1\nstart\tapp/web\nwarning\tcareful\nmanual\trecreate redis, DB_PASSWORD=hunter2canary\nodd line\n")
+	w("manual-disable", "@reboot x\n")
+	w("checks.tsv", "ok\tapp/web is running\nskip\tSQLite: no sqlite3\nevil\tx\n")
+	w("jobs-enabled", "")
+	p := s.Progress()
+	if p.Plan == nil || len(p.Plan.Stop) != 1 || len(p.Plan.Dump) != 1 || p.Plan.Start[0] != "app/web" || p.Plan.Warning != "careful" || len(p.Manual) != 2 || !p.JobsEnabled {
+		t.Errorf("plan %+v manual %q", p.Plan, p.Manual)
+	}
+	if strings.Contains(strings.Join(p.Manual, " "), "hunter2") {
+		t.Error("secret on the page")
+	}
+	if len(p.Checks) != 0 {
+		t.Error("results of a verification that is not the current one must not be shown")
+	}
+	w("events.log", "2026-01-01T10:00:00Z\tstart\tverify\t\n2026-01-01T10:00:01Z\tfail\tverify\tno\n")
+	if p = s.Progress(); len(p.Checks) != 2 || p.Checks[1].Result != "skip" || p.Verified {
+		t.Errorf("checks %+v verified %v", p.Checks, p.Verified)
 	}
 }

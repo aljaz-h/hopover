@@ -232,6 +232,8 @@ const FIFO = `cd ${WORK}; [ -p in.fifo ] || mkfifo in.fifo; : > cutover.out; (no
       await openWatch('progress');
       await wait('.approval');
       await shot('cut-1-approval');
+      const plan = (await pg.locator('.planlist').innerText()).replace(/\s+/g, ' ');
+      check(/Stops \([1-9]/.test(plan) && /rehearsal-db-1/.test(plan) && /Starts \([1-9]/.test(plan) && /rehearsal\/web/.test(plan), 'the page lists what will be stopped and started before the approval', plan);
       await approve('cutover', 'cutover question');
       await wait('.approval:has-text("starting the copies")');
       await shot('cut-2-start-question');
@@ -239,13 +241,15 @@ const FIFO = `cd ${WORK}; [ -p in.fifo ] || mkfifo in.fifo; : > cutover.out; (no
       for (let i = 0; i < 30; i++) { oldPanel = (await pg.locator('section[aria-label="Old server"]').innerText()).replace(/\s+/g, ' '); if (/exited/.test(oldPanel)) break; await pg.waitForTimeout(2000); }
       check(/exited/.test(oldPanel), 'while the question waits, the Old server panel shows the apps stopped', oldPanel.slice(0, 200));
       await approve('start', 'start question');
-      await wait('.callout:has-text("Verification passed")', 300000);
+      await wait('.now:has-text("Verification passed")', 300000);
       await shot('cut-3-verified');
       check(true, 'verification passed and the page says so');
       check((await pg.locator('#nav-progress .n').innerText()).trim() === '✓', 'the Migrate step in the stepper shows a tick');
       check((await pg.locator('.callout:has-text("Approved from this page")').count()) === 0, 'no stale "Approved from this page" message after the run');
       await pg.click('#nav-finish'); await pg.waitForTimeout(600);
       await shot('cut-4-finish');
+      const checked = (await pg.locator('section[aria-label="What was verified"]').innerText()).replace(/\s+/g, ' ');
+      check(/passed/.test(checked) && !/not checked|problem/i.test(checked), 'the Finish page lists what was verified, with nothing unchecked', checked);
       const fin = (await pg.innerText('#app')).replace(/\s+/g, ' ');
       check(/Verified/.test(fin) && /downtime/i.test(fin), 'the Finish page shows Verified and a downtime figure', fin.slice(0, 200));
       const ev = onNew('grep -c approved /var/lib/hopover/events.log');

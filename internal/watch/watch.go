@@ -74,7 +74,26 @@ type Progress struct {
 	Verified bool      `json:"verified"`
 	Downtime *Downtime `json:"downtime,omitempty"`
 
+	Plan        *Plan    `json:"plan,omitempty"` // nil: the script was made by an older Hopover
+	Manual      []string `json:"manual"`         // work the script leaves to the person
+	Checks      []Check  `json:"checks"`         // what the last verification looked at
+	JobsEnabled bool     `json:"jobs_enabled"`
+
 	Pair *pair.Snapshot `json:"pair,omitempty"` // nil: pairing is not turned on for this page
+}
+
+// Plan is what the script says it will do, so the person can see it before approving.
+type Plan struct {
+	Stop    []string `json:"stop"`  // containers on the old server
+	Dump    []string `json:"dump"`  // PostgreSQL containers dumped and restored
+	Start   []string `json:"start"` // project/service started here
+	Warning string   `json:"warning,omitempty"`
+}
+
+// Check is one line of the verification.
+type Check struct {
+	Result string `json:"result"` // ok | bad | skip | note
+	Text   string `json:"text"`
 }
 
 // Approval is a question the running script is waiting for the person to answer.
@@ -134,7 +153,7 @@ func clean(s string, n int) string {
 
 // Progress builds the current picture from the state directory.
 func (s *Server) Progress() Progress {
-	p := Progress{Now: time.Now().UTC().Format(time.RFC3339), Steps: []Step{}, Log: []string{}}
+	p := Progress{Now: time.Now().UTC().Format(time.RFC3339), Steps: []Step{}, Log: []string{}, Manual: []string{}, Checks: []Check{}}
 	p.Running = s.running()
 
 	idx := map[string]int{}
@@ -249,12 +268,63 @@ func (s *Server) Progress() Progress {
 		p.Verified = true
 		p.Downtime = s.downtime()
 	}
+	s.planAndChecks(&p)
+	if i, ok := idx["verify"]; !ok || (p.Steps[i].Status != "done" && p.Steps[i].Status != "failed") {
+		p.Checks = []Check{} // from an earlier, undone or repeated verification
+	}
 	if p.Running {
 		if req, ok := s.approvalRequest(); ok {
 			p.Approval = &Approval{RunID: req.RunID, ID: req.ID, Word: approvalWords[req.ID], At: req.At}
 		}
 	}
 	return p
+}
+
+// records reads a "kind<TAB>text" file of the state directory.
+func (s *Server) records(name string, f func(kind, text string)) {
+	b, err := tail(filepath.Join(s.state, name), 256<<10)
+	if err != nil {
+		return
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, t, ok := strings.Cut(l, "\t"); ok && t != "" {
+			f(k, clean(t, 500))
+		}
+	}
+}
+
+func (s *Server) planAndChecks(p *Progress) {
+	if _, err := os.Lstat(filepath.Join(s.state, "plan.tsv")); err == nil {
+		p.Plan = &Plan{Stop: []string{}, Dump: []string{}, Start: []string{}}
+		s.records("plan.tsv", func(k, t string) {
+			switch k {
+			case "stop":
+				p.Plan.Stop = append(p.Plan.Stop, t)
+			case "dump":
+				p.Plan.Dump = append(p.Plan.Dump, t)
+			case "start":
+				p.Plan.Start = append(p.Plan.Start, t)
+			case "warning":
+				p.Plan.Warning = t
+			case "manual":
+				p.Manual = append(p.Manual, t)
+			}
+		})
+	}
+	if b, err := tail(filepath.Join(s.state, "manual-disable"), 64<<10); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				p.Manual = append(p.Manual, "disable this job on the old server by hand: "+clean(l, 400))
+			}
+		}
+	}
+	s.records("checks.tsv", func(k, t string) {
+		if k == "ok" || k == "bad" || k == "skip" || k == "note" {
+			p.Checks = append(p.Checks, Check{Result: k, Text: t})
+		}
+	})
+	_, err := os.Lstat(filepath.Join(s.state, "jobs-enabled"))
+	p.JobsEnabled = err == nil
 }
 
 func (s *Server) downtime() *Downtime {
@@ -325,7 +395,7 @@ func (s *Server) oldServer() OldServer {
 	wrapper := filepath.Join(s.state, "ssh-old")
 	fi, err := os.Lstat(wrapper)
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
-		info.Error = "the old server is not paired yet (run prepare first)"
+		info.Error = "Not connected yet. The containers of the old server show up here after prepare."
 		s.oldInfo = info
 		return info
 	}
@@ -339,7 +409,7 @@ func (s *Server) oldServer() OldServer {
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + os.Getenv("HOME"), "LC_ALL=C"}
 	out, err := cmd.Output()
 	if err != nil {
-		info.Error = "the old server did not answer"
+		info.Error = "The old server did not answer over SSH."
 		s.oldInfo = info
 		return info
 	}

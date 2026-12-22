@@ -76,7 +76,8 @@ main{padding:6px clamp(16px,3vw,40px) 40px}
 .bar{display:grid;grid-template-columns:minmax(80px,170px) 1fr auto;gap:12px;align-items:center;font-size:.875rem}
 .bar .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar .track{height:16px;border-radius:999px;background:var(--bg);border:1.5px solid var(--tile);overflow:hidden}
-.bar .fill{height:100%;background:var(--accent);border-radius:999px;min-width:6px}
+.bar .fill{display:block;height:100%;background:var(--accent);border-radius:999px;min-width:6px}
+.bar .fill[hidden]{display:none}
 .bar.off .fill{background:repeating-linear-gradient(45deg,transparent 0 5px,var(--outline) 5px 7px);border:1.5px solid var(--outline)}
 .bar.off .nm{color:var(--text2)}
 .bar .sz{font-variant-numeric:tabular-nums;color:var(--text2);min-width:7ch;text-align:right}
@@ -176,7 +177,9 @@ body.gate{display:grid;place-items:center;min-height:100vh;padding:20px}
 
 /* ---- page on the new server: progress, review, finish ---- */
 .step.done{border-color:var(--accent);color:var(--text)}
+.step.done.current{color:var(--bg)}
 .step.done .n{background:var(--accent);color:var(--bg)}
+.step.done.current .n{background:var(--bg);color:var(--accent)}
 .small{font-size:.8125rem}
 .link{color:var(--accent);text-underline-offset:3px}
 .stack{display:grid;gap:var(--gap)}
@@ -252,3 +255,26 @@ body.gate{display:grid;place-items:center;min-height:100vh;padding:20px}
 
 section[aria-label="Link to the old server"]>*+*{margin-top:.75rem}
 section[aria-label="Link to the old server"]>header+*{margin-top:.5rem}
+
+/* ---- "do this now", server labels, command blocks (both pages) ---- */
+.now{display:grid;gap:12px;border-color:var(--accent);border-width:2px}
+.now.warn{border-color:var(--warn)}
+.now h2{font-size:1.4rem;font-weight:500}
+.now .btn.primary{text-decoration:none}
+.nowlabel{color:var(--accent);font-size:.8125rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em}
+.now.warn .nowlabel,.approval .nowlabel{color:var(--warn)}
+.srv{display:inline-flex;align-items:center;gap:8px;border-radius:8px;border:1.5px solid var(--accent);padding:1px 10px;font-size:.8125rem;font-weight:600;white-space:nowrap;color:var(--accent)}
+.srv.old{border-color:var(--outline);border-style:dashed;color:var(--text)}
+.srv .mono{font-weight:400;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;max-width:22ch}
+.cmdbox{border:1.5px solid var(--tile);border-radius:var(--r-sm);background:var(--bg);overflow:hidden;min-width:0}
+.cmdhead{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:8px 8px 8px 16px;border-bottom:1.5px solid var(--tile);background:var(--panel)}
+.cmdhead .btn{margin-left:auto}
+.cmdbox .cmd{border:0;border-radius:0}
+.stack8{display:grid;gap:12px;min-width:0}
+.planlist{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.planlist li{display:grid;gap:4px;overflow-wrap:anywhere}
+.planwhat{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.crow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:start;padding:9px 2px;border-top:1.5px solid var(--tile);font-size:.875rem;overflow-wrap:anywhere}
+.crow:first-child{border-top:0}
+.side .crow{grid-template-columns:minmax(0,1fr);justify-items:start}
+.todo .cmdbox{margin-top:8px}

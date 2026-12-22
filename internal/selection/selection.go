@@ -63,6 +63,9 @@ type Result struct {
 	Selected     int       `json:"selected"`
 	TotalBytes   int64     `json:"total_bytes"`
 	UnknownSizes int       `json:"unknown_sizes"`
+	// NothingRunning: projects are selected, but the scan saw none of them running. A scan
+	// without access to Docker looks like that, and a migration made from it starts nothing.
+	NothingRunning bool `json:"nothing_running,omitempty"`
 }
 
 // File is the saved selection.
@@ -222,9 +225,14 @@ func (x *Index) Evaluate(selected []string) Result {
 	r := x.R
 
 	// Compose projects.
+	picked, running := 0, 0
 	for i := range r.ComposeProjects {
 		p := &r.ComposeProjects[i]
 		if sel[p.ID] {
+			picked++
+			if p.State != "stopped" {
+				running++
+			}
 			x.checkProject(p, sel, warn)
 		} else {
 			for _, vid := range p.Volumes {
@@ -234,6 +242,7 @@ func (x *Index) Evaluate(selected []string) Result {
 			}
 		}
 	}
+	res.NothingRunning = picked > 0 && running == 0
 	// Databases.
 	for _, p := range r.Databases.Postgres {
 		var dep []string

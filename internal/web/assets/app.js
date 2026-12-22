@@ -67,7 +67,7 @@ function byId(id) { return S.data.items.find((i) => i.id === id); }
 function toggle(id, on) { if (on) S.sel.add(id); else S.sel.delete(id); scheduleEval(); }
 
 function scheduleEval() {
-  S.dirty = true;
+  S.dirty = true; S.changed = true;
   renderDerived();
   clearTimeout(S.evalTimer);
   S.evalTimer = setTimeout(async () => {
@@ -104,6 +104,7 @@ function renderDerived() {
       h('div', { class: 'track', 'aria-hidden': 'true' }, fill),
       h('span', { class: 'sz', text: sizeText(p) }));
   }));
+  renderNow(r);
   renderWarnings(r);
   renderSave(r);
 }
@@ -149,29 +150,51 @@ function renderSave(r) {
   if (scanning) help.textContent = 'Wait for the scan to finish before saving.';
   else if (errs.length) help.textContent = 'Fix the ' + errs.length + ' problem' + (errs.length > 1 ? 's' : '') + ' marked “Must fix” to save.';
   else if (r.selected === 0) help.textContent = 'Nothing is selected yet. You can still save an empty selection, but there would be nothing to migrate.';
+  else if (saved && saved.for_this_scan && S.changed) help.textContent = 'You changed the selection after saving it. Save again to use the new choice.';
   else if (saved && saved.for_this_scan) help.textContent = 'Saved for this scan at ' + fmtTime(saved.at) + '. Save again if you change the selection.';
   else if (saved || d.restored_from) help.textContent = 'Not saved for this scan yet. An earlier selection was loaded by item name where it still matches.';
   else help.textContent = 'Saves your choice to a file on this server. Nothing is copied, generated or changed on any server.';
   const kids = [h('h2', { text: 'Save selection' }), btn, help,
     h('button', { class: 'btn small', type: 'button', onclick: resetDefaults }, 'Reset to recommended')];
-  if (saved && saved.for_this_scan) kids.push(nextBox(saved));
   box.replaceChildren(...kids);
 }
 
-function nextBox(saved) {
-  const ph = saved.placeholders || [];
-  return h('div', { class: 'callout' + (ph.length ? ' warn' : ''), role: 'group', 'aria-label': 'Next step' },
-    h('p', null, h('strong', { text: '✓ Saved to ' }), h('code', { text: saved.path })),
-    h('p', { class: 'muted', text: 'Next, run this on this server to write the migration script. Nothing has been generated or run yet.' }),
-    h('pre', { class: 'cmd', tabindex: '0', id: 'nextcmd', 'aria-label': 'Command to run next' }, saved.command),
-    ph.length ? h('p', { class: 'muted' }, '! Replace ', ph.map((p, i) => [i ? ', ' : '', h('code', { text: p })]), ' before you run it. ',
-      ph.some((p) => p.includes('FINGERPRINT')) ? 'Get the fingerprint with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the old server.' : '') : null,
-    h('button', { class: 'btn small', type: 'button', onclick: copyCmd }, S.lastCopied ? '✓ Copied' : 'Copy command'));
+function srvTag(where) { return h('span', { class: 'srv ' + where }, where === 'old' ? 'OLD server' : 'NEW server'); }
+// One box at the top that always says what to do next, the same as on the new server's page.
+function renderNow(r) {
+  const box = $('#now'); if (!box) return;
+  const d = S.data, saved = d.saved;
+  const errs = r.warnings.filter((w) => w.severity === 'error').length;
+  let warn = false, wait = false, title, text = '', extra = null, next = '';
+  if (d.scan.state === 'running') { wait = true; title = 'Scanning this server'; text = 'It only reads. Your choices are kept.'; }
+  else if (r.nothing_running) {
+    warn = true; title = 'No selected project is running';
+    text = 'Hopover would copy files but start no app on the new server. If your apps are running, this scan is wrong: scan again with sudo before you go on.';
+    extra = cmdBox('sudo ./hopover scan');
+    next = 'start this page again. Only if the apps are meant to stay stopped, save and go on.';
+  } else if (errs) { warn = true; title = 'Fix ' + errs + ' problem' + (errs > 1 ? 's' : '') + ' marked “Must fix”'; text = 'They are in the Warnings list, most with a button that fixes them.'; }
+  else if (saved && saved.for_this_scan && !S.changed) {
+    const ph = saved.placeholders || [];
+    title = 'Write the migration script';
+    text = 'Your selection is saved. This command only writes a file; it changes nothing on any server.';
+    extra = [cmdBox(saved.command, 'nextcmd'),
+      ph.length ? h('p', { class: 'small' }, '! Replace ', ph.map((p, i) => [i ? ', ' : '', h('code', { text: p })]), ' before you run it. ',
+        ph.some((p) => p.includes('FINGERPRINT')) ? 'Get the fingerprint with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the old server.' : '') : null];
+    next = 'it prints the next steps: a temporary key, copying three files to the NEW server, and running the script there.';
+  } else { title = 'Check what is ticked, then save'; text = 'The recommended choice is already ticked. Look at the warnings, change what you want and press “Save selection”.'; next = 'this box shows the command that writes the migration script.'; }
+  box.className = 'panel now' + (warn ? ' warn' : '');
+  box.replaceChildren(...[h('p', { class: 'nowlabel' }, warn ? '! ' : '', wait ? 'Nothing to do right now' : 'Do this now'), h('h2', { text: title }), h('p', { class: 'muted', text }), extra,
+    next ? h('p', { class: 'small' }, h('strong', { text: 'After that: ' }), h('span', { class: 'muted', text: next })) : null].flat().filter(Boolean));
+}
+function cmdBox(cmd, id) {
+  return h('div', { class: 'cmdbox' },
+    h('div', { class: 'cmdhead' }, h('span', { class: 'small muted', text: 'Run in a terminal on the' }), srvTag('old'), h('button', { class: 'btn small', type: 'button', onclick: copyCmd }, id && S.lastCopied ? '✓ Copied' : 'Copy command')),
+    h('pre', { class: 'cmd', tabindex: '0', id, 'aria-label': 'Command to run next' }, cmd));
 }
 async function copyCmd(e) {
-  const t = $('#nextcmd').textContent;
+  const pre = e.target.closest('.cmdbox').querySelector('pre'), t = pre.textContent;
   try { await navigator.clipboard.writeText(t); S.lastCopied = true; e.target.textContent = '✓ Copied'; say('Command copied'); }
-  catch (_) { const r = document.createRange(); r.selectNodeContents($('#nextcmd')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); say('Press Ctrl+C to copy the selected command'); }
+  catch (_) { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); say('Press Ctrl+C to copy the selected command'); }
 }
 
 async function doSave() {
@@ -181,9 +204,10 @@ async function doSave() {
   S.saving = true; renderSave(S.result || S.data.result);
   try {
     await api('POST', '/api/save', { selected: [...S.sel] });
-    S.lastCopied = false; S.dirty = false;
+    S.lastCopied = false; S.dirty = false; S.changed = false;
     await loadState();
-    say('Selection saved. The command to run next is shown below the button.');
+    say('Selection saved. The command to run next is at the top of the page.');
+    $('#now').scrollIntoView({ block: 'nearest' });
   } catch (e) { if (!e.expired) showBanner('save', 'warn', 'Could not save: ' + e.message); }
   S.saving = false; renderSave(S.result || S.data.result);
 }
@@ -286,7 +310,7 @@ function syncBanners() {
   if (d.gone.length) showBanner('gone', 'warn', d.gone.length + ' item' + (d.gone.length > 1 ? 's' : '') + ' from the earlier scan no longer exist.',
     h('ul', null, d.gone.slice(0, 8).map((i) => h('li', null, i.name))));
   else clearBanner('gone');
-  if (d.scan.state === 'failed') showBanner('scanfail', 'warn', 'The new scan failed. The previous report (' + fmtTime(d.report.generated_at) + ') is still shown and still on disk.',
+  if (d.scan.state === 'failed') showBanner('scanfail', 'warn', 'The new scan was not used. The previous report (' + fmtTime(d.report.generated_at) + ') is still shown and still on disk.',
     h('p', { class: 'muted', text: d.scan.error || 'No further details.' }));
   else clearBanner('scanfail');
   if (d.scan.state === 'running') showBanner('scanning', 'info', 'Scanning this server. This only reads; it changes nothing. It can take a minute.', h('div', { class: 'progress', role: 'progressbar', 'aria-label': 'Scan in progress' }), false);
@@ -299,7 +323,7 @@ function syncBanners() {
 function hostChip() {
   const c = $('#hostchip'), r = S.data.report;
   const pub = r.addresses.find((a) => a.family === 'ipv4' && a.kind === 'public') || r.addresses.find((a) => a.family === 'ipv4') || r.addresses[0];
-  c.replaceChildren(h('span', { 'aria-hidden': 'true', text: '●' }), h('span', null, 'Scanned: ', h('b', { text: r.hostname })), pub ? h('span', { class: 'mono', text: pub.address }) : null);
+  c.replaceChildren(srvTag('old'), h('b', { class: 'mono', text: r.hostname }), pub ? h('span', { class: 'mono', text: pub.address }) : null);
   c.hidden = false;
 }
 
@@ -357,7 +381,7 @@ function render() {
   const rest = [ord(projectsPanel(), 4), ord(dbPanel(), 5), ord(volumesPanel(), 5), ord(jobsPanel(), 5)];
   const att = side.children[2]; ord(att, 6);
   const main = h('div', { class: 'col' }, hero, rest);
-  app.replaceChildren(h('div', { class: 'grid' }, main, side));
+  app.replaceChildren(h('div', { class: 'stack' }, h('section', { class: 'panel now', id: 'now', 'aria-label': 'Do this now' }), h('div', { class: 'grid' }, main, side)));
   renderDerived();
 }
 
